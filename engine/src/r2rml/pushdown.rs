@@ -488,7 +488,7 @@ fn rows_at_most(part: &Part, host: &Host) -> EResult<Option<u64>> {
     let mut least: Option<f64> = None;
     for p in part.core.iter().filter(|p| p.path.is_none()) {
         let mut params = Vec::new();
-        let union = pattern_sql(p, &[], &[0; 4], &part.restrictions, &mappings, &mut params)?;
+        let union = pattern_sql(p, &[], &FxHashSet::default(), &[0; 4], &part.restrictions, &mappings, &mut params)?;
         let rows = host.sql_estimate(&format!("SELECT 1 FROM ({union}) AS kb_e"), &params)?;
         least = Some(least.map_or(rows, |l: f64| l.min(rows)));
     }
@@ -2214,6 +2214,51 @@ fn key_term(tag: &str, key: &str, mappings: &[Rc<Compiled>]) -> EResult<Term> {
     })
 }
 
+/// The lexical form of a PostgreSQL integer is already IRI-safe. Restrict the
+/// substitution to a path, query or fragment of an absolute IRI: in a host,
+/// scheme, port or percent escape, changing the digits can change validity.
+fn integer_template<'a>(ctx: &Context<'_>, map: &'a CMap) -> Option<(&'a str, ColRef, &'a str)> {
+    let CValue::Template(parts) = &map.value else { return None };
+    let (prefix, col, suffix) = match parts.as_slice() {
+        [CPart::Text(p), CPart::Column(c)] => (p, *c, ""),
+        [CPart::Text(p), CPart::Column(c), CPart::Text(s)] => (p, *c, s.as_str()),
+        _ => return None,
+    };
+    if map.term_type != TermType::Iri || !matches!(ctx.column(col).type_oid, 20 | 21 | 23) {
+        return None;
+    }
+    let sample = format!("{prefix}0{suffix}");
+    let iri = oxiri::Iri::parse(sample.as_str()).ok()?;
+    let after_authority = iri.scheme().len() + 1 + iri.authority().map_or(0, |a| 2 + a.len());
+    // A digit at the very beginning of the path following an authority
+    // would belong to that authority. Parsing the sample accounts for it.
+    (prefix.len() >= after_authority && !prefix.ends_with('%')
+        && !matches!(prefix.as_bytes(), [.., b'%', _]))
+        .then_some((prefix.as_str(), col, suffix))
+}
+
+/// For each shared variable, every occurrence must use the same injective
+/// template to join on its integer column. Stored terms and other mappings
+/// instead use the full RDF key throughout the join.
+fn integer_join_variables<'a>(patterns: impl Iterator<Item = &'a Pattern>) -> FxHashSet<Variable> {
+    let mut templates = HashMap::new();
+    for p in patterns {
+        for (r, var) in p.variables() {
+            let mut sources = p.branches.iter().map(|b| {
+                let (prefix, _, suffix) = integer_template(&b.ctx(), b.map(r)?)?;
+                Some((prefix, suffix))
+            });
+            let template = sources.next().flatten().filter(|t|
+                p.store.is_empty() && sources.all(|next| next == Some(*t)));
+            let prior = templates.entry(var).or_insert(template);
+            if *prior != template {
+                *prior = None;
+            }
+        }
+    }
+    templates.into_iter().filter_map(|(v, t)| t.map(|_| v.clone())).collect()
+}
+
 /// The tag and the key of a term map's terms, as SQL; None when no key tells
 /// its terms apart.  Constants go in as parameters.
 fn map_key(ctx: &Context<'_>, map: &CMap) -> Option<(KeySql, KeySql)> {
@@ -2275,7 +2320,14 @@ fn map_key(ctx: &Context<'_>, map: &CMap) -> Option<(KeySql, KeySql)> {
                 KeySql::Concat(sql),
             ))
         }
-        CValue::Template(_) => None,
+        CValue::Template(_) => {
+            let (prefix, col, suffix) = integer_template(ctx, map)?;
+            Some((KeySql::Tag("I".to_owned()), KeySql::Concat(vec![
+                KeySql::Param(prefix.to_owned()),
+                KeySql::Sql(eval::value_sql(ctx, col)),
+                KeySql::Param(suffix.to_owned()),
+            ])))
+        }
     }
 }
 
@@ -2377,6 +2429,13 @@ fn plan(part: Part, host: &Host) -> EResult<Plan> {
             .chain(paths.iter())
             .chain(exists.iter().flat_map(|(_, group)| group.iter())),
     );
+    // Path seeds and recursive edge relations use full RDF keys.
+    let integer_vars = if paths.is_empty() {
+        integer_join_variables(patterns.iter().map(|(_, p)| p)
+            .chain(exists.iter().flat_map(|(_, group)| group)))
+    } else {
+        FxHashSet::default()
+    };
     for (i, (g, p)) in patterns.iter().enumerate() {
         for (r, v) in p.variables() {
             if !first.contains_key(v) {
@@ -2473,7 +2532,7 @@ fn plan(part: Part, host: &Host) -> EResult<Plan> {
         }
         let keyed: Vec<usize> = p.variables().filter(|(_, v)| shared.contains(*v)).map(|(r, _)| r).collect();
         let restricted: &[(Variable, Restriction)] = if g == 0 { &restrict } else { &[] };
-        let union = pattern_sql(p, &keyed, &width, restricted, &mappings, &mut params)?;
+        let union = pattern_sql(p, &keyed, &integer_vars, &width, restricted, &mappings, &mut params)?;
         let alias = format!("q{i}");
         if g == 0 {
             unions.push(union);
@@ -2611,7 +2670,7 @@ fn plan(part: Part, host: &Host) -> EResult<Plan> {
         let mut first_e: HashMap<&Variable, (usize, usize)> = HashMap::new();
         for (gi, p) in group.iter().enumerate() {
             let keyed: Vec<usize> = p.variables().filter(|(_, v)| shared.contains(*v)).map(|(r, _)| r).collect();
-            let union = pattern_sql(p, &keyed, &[0; 4], &[], &mappings, &mut params)?;
+            let union = pattern_sql(p, &keyed, &integer_vars, &[0; 4], &[], &mappings, &mut params)?;
             let alias = format!("e{j}_{gi}");
             for (r, v) in p.variables() {
                 if !shared.contains(v) {
@@ -2789,7 +2848,7 @@ impl PathJoin<'_> {
                 let (_, q) = &self.patterns[*i0];
                 let keyed: Vec<usize> = q.variables().filter(|(_, v)| self.shared.contains(*v)).map(|(r, _)| r).collect();
                 let mut ps = Vec::new();
-                let union = pattern_sql(q, &keyed, &[0; 4], self.restrict, self.mappings, &mut ps)?;
+                let union = pattern_sql(q, &keyed, &FxHashSet::default(), &[0; 4], self.restrict, self.mappings, &mut ps)?;
                 self.host.sql_estimate(&format!("SELECT 1 FROM ({union}) AS kb_e"), &ps)
             }
         }
@@ -2996,11 +3055,13 @@ fn edges_sql(steps: &Steps, mappings: &[Rc<Compiled>], params: &mut Vec<String>)
 fn pattern_sql(
     p: &Pattern,
     keyed: &[usize],
+    integer_vars: &FxHashSet<Variable>,
     width: &[usize; 4],
     restrict: &[(Variable, Restriction)],
     mappings: &[Rc<Compiled>],
     params: &mut Vec<String>,
 ) -> EResult<String> {
+    let integer_key = |r: usize| matches!(&p.pos[r], Some(Pos::Var(v)) if integer_vars.contains(v));
     let mut branches_sql = Vec::new();
     for (n, b) in p.branches.iter().enumerate() {
         let ctx = b.ctx();
@@ -3033,6 +3094,13 @@ fn pattern_sql(
         }
         let mut out = vec![format!("{n} AS b")];
         for &r in keyed {
+            if integer_key(r) {
+                let (_, col, _) = b.map(r).and_then(|m| integer_template(&ctx, m))
+                    .ok_or_else(|| EngineError::internal("an integer join lost its template"))?;
+                out.push(format!("'I'::text AS t{r}"));
+                out.push(format!("{} AS k{r}", eval::column_sql(&ctx, col)));
+                continue;
+            }
             let (tag, key) = b
                 .map(r)
                 .and_then(|m| map_key(&ctx, m))
@@ -3092,7 +3160,10 @@ fn pattern_sql(
     if branches_sql.is_empty() {
         // no unit nor quad can match: the part has no solution
         let mut out = vec!["NULL::int AS b".to_owned()];
-        out.extend(keyed.iter().flat_map(|r| [format!("NULL::text AS t{r}"), format!("NULL::text AS k{r}")]));
+        for &r in keyed {
+            let ty = if integer_key(r) { "bigint" } else { "text" };
+            out.extend([format!("NULL::text AS t{r}"), format!("NULL::{ty} AS k{r}")]);
+        }
         for r in p.roles() {
             out.extend((0..width[r]).map(|k| format!("NULL::text AS v{r}_{k}")));
         }

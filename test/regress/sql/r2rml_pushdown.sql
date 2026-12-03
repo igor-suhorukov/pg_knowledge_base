@@ -203,6 +203,27 @@ RESET kb.statistics;
 SELECT pd_check('PREFIX ex: <http://example.com/v#>
 SELECT ?n ?b WHERE { ?p ex:name ?n . OPTIONAL { ?p ex:boss ?x . ?x ex:name ?b } ?p ?any ?v }');
 
+-- Identical absolute IRI templates join on native int4/int8 columns.
+CREATE TABLE pd.product(id integer, label text);
+CREATE TABLE pd.offer(product_id bigint, price integer);
+INSERT INTO pd.product VALUES (-1, 'A'), (2, 'B'), (3, 'C'), (NULL, 'absent');
+INSERT INTO pd.offer VALUES (-1, 8), (-1, 8), (-1, 9), (3, NULL), (2147483648, 10);
+SELECT kb.add_mapping('catalog', $$
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#P> rr:logicalTable [ rr:tableName "pd.product" ] ;
+  rr:subjectMap [ rr:template "urn:product:{id}/item" ] ;
+  rr:predicateObjectMap [ rr:predicate <urn:label> ; rr:objectMap [ rr:column "label" ] ] .
+<#O> rr:logicalTable [ rr:tableName "pd.offer" ] ;
+  rr:subjectMap [ rr:template "urn:product:{product_id}/item" ] ;
+  rr:predicateObjectMap [ rr:predicate <urn:price> ; rr:objectMap [ rr:column "price" ] ] .
+$$);
+SELECT pd_check('SELECT * WHERE { ?p <urn:label> ?name . OPTIONAL { ?p <urn:price> ?price } }');
+SELECT * FROM kb.sparql('SELECT * WHERE { ?p <urn:label> ?name . OPTIONAL { ?p <urn:price> ?price } }')
+    AS t(name text, price int) ORDER BY name, price;
+-- A stored term can also match the template. Use full RDF keys on both sides.
+SELECT kb.load('<urn:product:2/item> <urn:price> 25 .');
+SELECT pd_check('SELECT * WHERE { ?p <urn:label> ?name ; <urn:price> ?price }');
+SELECT kb.drop_mapping('catalog');
 DROP FUNCTION pd_check(text);
 SELECT kb.drop_mapping('pd');
 SELECT kb.sparql_update('CLEAR ALL');

@@ -491,6 +491,60 @@ SELECT ?n ?b WHERE { ?p ex:name ?n . OPTIONAL { ?p ex:boss ?x . ?x ex:name ?b } 
  same: Project LeftJoin Join QuadPattern QuadPattern SQL
 (1 row)
 
+-- Identical absolute IRI templates join on native int4/int8 columns.
+CREATE TABLE pd.product(id integer, label text);
+CREATE TABLE pd.offer(product_id bigint, price integer);
+INSERT INTO pd.product VALUES (-1, 'A'), (2, 'B'), (3, 'C'), (NULL, 'absent');
+INSERT INTO pd.offer VALUES (-1, 8), (-1, 8), (-1, 9), (3, NULL), (2147483648, 10);
+SELECT kb.add_mapping('catalog', $$
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#P> rr:logicalTable [ rr:tableName "pd.product" ] ;
+  rr:subjectMap [ rr:template "urn:product:{id}/item" ] ;
+  rr:predicateObjectMap [ rr:predicate <urn:label> ; rr:objectMap [ rr:column "label" ] ] .
+<#O> rr:logicalTable [ rr:tableName "pd.offer" ] ;
+  rr:subjectMap [ rr:template "urn:product:{product_id}/item" ] ;
+  rr:predicateObjectMap [ rr:predicate <urn:price> ; rr:objectMap [ rr:column "price" ] ] .
+$$);
+                                                                                                             add_mapping                                                                                                              
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"name": "catalog", "graphs": [], "base_iri": null, "predicates": ["<urn:label>", "<urn:price>"], "logical_tables": ["SELECT * FROM pd.offer", "SELECT * FROM pd.product"], "triple_templates": 2, "predicate_maps_from_columns": 0}
+(1 row)
+
+SELECT pd_check('SELECT * WHERE { ?p <urn:label> ?name . OPTIONAL { ?p <urn:price> ?price } }');
+     pd_check      
+-------------------
+ same: Project SQL
+(1 row)
+
+SELECT * FROM kb.sparql('SELECT * WHERE { ?p <urn:label> ?name . OPTIONAL { ?p <urn:price> ?price } }')
+    AS t(name text, price int) ORDER BY name, price;
+ name | price 
+------+-------
+ A    |     8
+ A    |     9
+ B    |      
+ C    |      
+(4 rows)
+
+-- A stored term can also match the template. Use full RDF keys on both sides.
+SELECT kb.load('<urn:product:2/item> <urn:price> 25 .');
+ load 
+------
+    1
+(1 row)
+
+SELECT pd_check('SELECT * WHERE { ?p <urn:label> ?name ; <urn:price> ?price }');
+     pd_check      
+-------------------
+ same: Project SQL
+(1 row)
+
+SELECT kb.drop_mapping('catalog');
+ drop_mapping 
+--------------
+ 
+(1 row)
+
 DROP FUNCTION pd_check(text);
 SELECT kb.drop_mapping('pd');
  drop_mapping 
@@ -505,7 +559,9 @@ SELECT kb.sparql_update('CLEAR ALL');
 (1 row)
 
 DROP SCHEMA pd CASCADE;
-NOTICE:  drop cascades to 3 other objects
+NOTICE:  drop cascades to 5 other objects
 DETAIL:  drop cascades to table pd.person
 drop cascades to table pd.city
 drop cascades to table pd.typed
+drop cascades to table pd.product
+drop cascades to table pd.offer

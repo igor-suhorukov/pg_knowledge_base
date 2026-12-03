@@ -175,8 +175,10 @@ through the table's index.  Patterns that share a variable whose terms a
 column gives -- an IRI of a column, a blank node, a string -- are joined by
 PostgreSQL in one SQL query, with their OPTIONALs and EXISTS
 (`kb.r2rml_pushdown`, [docs/design.md §4.4](docs/design.md#44-basic-graph-patterns-in-one-sql-query));
-an IRI a template makes, as `http://example.com/emp/{id}` here, keeps its
-pattern to a query of its own.
+identical absolute IRI templates with a single smallint, integer or bigint
+column (such as `http://example.com/emp/{id}`) can join on the underlying
+integer keys. A stored IRI or another compatible template uses its full IRI
+for comparison.
 `kb.check_mapping()` checks a mapping without storing it,
 `kb.enable_mapping()` and `kb.drop_mapping()` switch one off and remove
 it, `SET kb.with_mappings = off` reads the store alone.  A mapping's SQL

@@ -228,7 +228,8 @@ def main():
           s and (s.get("parent_span_id"), s.get("parent_is_remote"), s.get("name")))
     check("the request on it", a.get("kb.http.request.method") == "GET" and a.get("kb.http.route") == "/query"
           and a.get("kb.http.response.status_code") == 200, a)
-    check("its query, plan and rows", a.get("kb.sparql.operation") == "SELECT" and "QuadPattern" in (a.get("kb.sparql.plan") or "")
+    check("its query, plan and rows", a.get("kb.sparql.operation") == "SELECT"
+          and "Service(<urn:x-pg-knowledge-base:r2rml:" in (a.get("kb.sparql.plan") or "")
           and a.get("kb.sparql.rows") == 3, a)
     check("the request's statement", s is not None and (s.get("query_text") or "").startswith("SELECT kb.endpoint_request()"),
           s and s.get("query_text"))
