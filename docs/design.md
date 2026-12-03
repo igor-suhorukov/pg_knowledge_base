@@ -391,6 +391,21 @@ One run on the build machine (32 CPUs, otherwise idle: load average 0.5), 2026-1
 
 An earlier run at 5,000 products (360,031 triples, `runs/20261019T071517-bench`), while other work ran on the machine, gave the same sizes a quad (475 and 101) and times of the same order.
 
+On the released PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1), with oxigraph
+`31cbce3f133` and full result comparisons, the same 3,577,116-triple
+catalog took 42.5 s to load, or 14.1 s in bulk, on 2026-12-03. Storage
+was 473 and 392 B/quad respectively. Median SQL times across five runs
+were 0.09 ms for lookup and 926 ms for group-offers; the corresponding
+Oxigraph HTTP medians were 0.67 ms and 681 ms. The queries with a limited
+ordered result now break ties explicitly. Results and settings are in
+the bench leg's `bench/results.json`, `server.log` and `data/postgresql.conf`.
+The published WatDiv 10M file contained 10,916,457 triples. L1, L4 and S3
+each ran with two bound values and agreed across all three interfaces. For
+S3 the two categories returned 0 and 297 solutions; their PostgreSQL SQL
+medians were 2.98 and 8.07 ms.
+
+
+
 ## 7. Tests and containers
 
 `test/run.sh` drives every leg in a container of the compose project `docker/compose.yml`; results go to `~/.cache/pg_accel/pg_knowledge_base/runs/<time>-<leg>`.

@@ -12,8 +12,7 @@ server up and the endpoint on 127.0.0.1:7878:
      127.0.0.1:7979), through the store's endpoint, and through SQL
      (kb.sparql_text()): JSON results, or N-Triples for graphs, the same
      client on a kept-alive connection, a warm-up then KB_BENCH_RUNS timed
-     runs; the results' sizes compared, so that a time is never of a wrong
-     answer.  And one more row, "connect": ASK {} on a new connection each
+     runs; the full answers compared outside the timed interval.  And one more row, "connect": ASK {} on a new connection each
      time, which the endpoint serves by a new session (a background worker
      started, connected to the database).
 
@@ -21,6 +20,7 @@ server up and the endpoint on 127.0.0.1:7878:
 
 Results: WORKDIR/bench/results.json and results.md.
 """
+from collections import Counter
 import json
 import os
 import statistics
@@ -30,9 +30,16 @@ import time
 
 import psycopg
 import requests
+import rdflib
+from rdflib.compare import isomorphic
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import generate  # noqa: E402
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sparql"))
+from run_w3c import results_from_json, solutions_graph  # noqa: E402
+
+# Preserve lexical forms when decoding terms received from each server.
+rdflib.NORMALIZE_LITERALS = False
 
 NS = generate.NS
 V = generate.V
@@ -57,7 +64,7 @@ def queries(info):
         ("star", "products with a feature, a filter, sorted, 10",
          f"""SELECT ?product ?label WHERE {{
   ?product v:productFeature <{NS}feature/17> ; rdfs:label ?label ; v:numeric1 ?n1 .
-  FILTER(?n1 > 1000) }} ORDER BY ?label LIMIT 10"""),
+  FILTER(?n1 > 1000) }} ORDER BY ?label ?product LIMIT 10"""),
         ("reviews", "a product's reviews, their reviewers, a rating",
          f"""SELECT ?title ?name ?r1 WHERE {{
   ?review v:reviewFor {p} ; v:reviewer ?person ; dc:title ?title .
@@ -65,10 +72,10 @@ def queries(info):
         ("offers", "a product's cheapest offers, their vendors' countries",
          f"""SELECT ?offer ?price ?country WHERE {{
   ?offer v:product {p} ; v:vendor ?vendor ; v:price ?price . ?vendor v:country ?country
-}} ORDER BY ?price LIMIT 10"""),
+}} ORDER BY ?price ?offer LIMIT 10"""),
         ("recent", "a product's reviews by date, 5",
          f"""SELECT ?title ?date WHERE {{ ?r v:reviewFor {p} ; dc:title ?title ; v:reviewDate ?date }}
-ORDER BY DESC(?date) LIMIT 5"""),
+ORDER BY DESC(?date) ?title LIMIT 5"""),
         ("ask", "ASK: a product's feature, by its label",
          f"""ASK {{ {p} v:productFeature ?f . ?f rdfs:label ?l FILTER(STRSTARTS(?l, "feature")) }}"""),
         ("describe", "DESCRIBE a product",
@@ -100,14 +107,59 @@ def kind(query):
     return "graph" if head in ("DESCRIBE", "CONSTRUCT") else "ask" if head == "ASK" else "select"
 
 
-def size_of_answer(k, body):
-    """Rows, triples or the boolean: what the three paths must agree on."""
-    if k == "graph":
-        return sum(1 for line in body.splitlines() if line.strip())
-    data = json.loads(body)
-    if k == "ask":
-        return data["boolean"]
-    return len(data["results"]["bindings"])
+def rdf_term(term):
+    # A simple literal and an explicitly xsd:string literal are one RDF term.
+    if isinstance(term, rdflib.Literal) and term.datatype == rdflib.XSD.string:
+        return rdflib.Literal(str(term))
+    return term
+
+
+def answer(kind, body, ordered):
+    if kind == "graph":
+        graph = rdflib.Graph()
+        for s, p, o in rdflib.Graph().parse(data=body, format="nt"):
+            graph.add((s, p, rdf_term(o)))
+        return len(graph), graph
+    result = results_from_json(body)
+    if kind == "ask":
+        return result[1], result[1]
+    _, variables, rows = result
+    # Most benchmarks have no blank nodes. Compare their typed bindings
+    # directly, reserving graph isomorphism for answers that require renaming.
+    if any(isinstance(term, rdflib.BNode) for row in rows for term in row.values()):
+        contents = solutions_graph(variables, rows, normalize=rdf_term, ordered=ordered)
+    else:
+        bindings = [tuple(sorted((name, rdf_term(term)) for name, term in row.items())) for row in rows]
+        contents = bindings if ordered else Counter(bindings)
+    return len(rows), (variables, contents)
+
+
+def same_answer(expected, actual):
+    if isinstance(expected, tuple) and isinstance(actual, tuple):
+        if expected[0] != actual[0]:
+            return False
+        expected, actual = expected[1], actual[1]
+    if isinstance(expected, rdflib.Graph):
+        return isinstance(actual, rdflib.Graph) and isomorphic(expected, actual)
+    return expected == actual
+
+
+def watdiv_queries():
+    # Concrete instances of L1, L4 and S3 in the WatDiv Basic Testing set.
+    ws = "http://db.uwaterloo.ca/~galuc/wsdbm/"
+    schema = "http://schema.org/"
+    og = "http://ogp.me/ns#"
+    for i in (0, 1):
+        yield f"L1-{i}", "subscriptions and liked products", f"""SELECT ?u ?p ?caption WHERE {{
+            ?u <{ws}subscribes> <{ws}Website{i}> ; <{ws}likes> ?p . ?p <{schema}caption> ?caption }}"""
+        yield f"L4-{i}", "products with a topic and caption", f"""SELECT ?p ?caption WHERE {{
+            ?p <{og}tag> <{ws}Topic{i}> ; <{schema}caption> ?caption }}"""
+        # Category 4 has books with all three properties in the published
+        # 10M dataset; category 0 exercises an empty intersection.
+        category = (0, 4)[i]
+        yield f"S3-{category}", "product category, genre and publisher", f"""SELECT ?p ?caption ?genre ?publisher WHERE {{
+            ?p a <{ws}ProductCategory{category}> ; <{schema}caption> ?caption ;
+               <{ws}hasGenre> ?genre ; <{schema}publisher> ?publisher }}"""
 
 
 def http(client, url, query, k):
@@ -179,7 +231,16 @@ def main():
     results = {"products": products, "runs": runs, "cpus": os.cpu_count()}
 
     t = time.perf_counter()
-    info = generate.generate(products, data)
+    if os.environ.get("KB_WATDIV"):
+        data = "/watdiv/data.nt"
+        with open(data, "rb") as triples:
+            info = {"triples": sum(1 for line in triples if line.strip() and not line.lstrip().startswith(b"#"))}
+        workload = watdiv_queries()
+        results["workload"] = "WatDiv"
+    else:
+        info = generate.generate(products, data)
+        workload = queries(info)
+        results["workload"] = f"{products:,} products"
     results["dataset"] = info
     results["dataset"]["bytes"] = os.path.getsize(data)
     print(f"dataset: {info['triples']} triples, {os.path.getsize(data) >> 20} MB of N-Triples "
@@ -247,19 +308,29 @@ def main():
         wait_for("http://127.0.0.1:7878/postgres/")
         results["queries"] = []
         ox, pg = requests.Session(), requests.Session()
-        cases = [(name, what, query, False) for name, what, query in queries(info)]
+        cases = [(name, what, query, False) for name, what, query in workload]
         cases.append(("connect", "ASK {} on a new connection", "ASK {}", True))
         for name, what, query, fresh in cases:
             k = kind(query)
             row = {"name": name, "what": what, "query": query}
+            reference = None
+            row["agree"] = True
             for path, fn in (("oxigraph", lambda: http(requests if fresh else ox, OX_URL, query, k)),
                              ("pg_http", lambda: http(requests if fresh else pg, PG_URL, query, k)),
                              ("pg_sql", lambda: sql_connecting(query, k) if fresh else sql(conn, query, k))):
-                _, body = fn()  # warm-up
-                times = [fn()[0] for _ in range(runs)]
+                times = []
+                for run in range(runs + 1):
+                    elapsed, body = fn()
+                    size, contents = answer(k, body, "ORDER BY" in query)
+                    if reference is None:
+                        reference = contents
+                    elif not same_answer(reference, contents):
+                        row["agree"] = False
+                        print(f"{name}: {path} run {run} differs from Oxigraph", flush=True)
+                    if run:
+                        times.append(elapsed)
                 row[path] = {"median_ms": statistics.median(times) * 1000, "min_ms": min(times) * 1000,
-                             "answer": size_of_answer(k, body)}
-            row["agree"] = row["oxigraph"]["answer"] == row["pg_http"]["answer"] == row["pg_sql"]["answer"]
+                             "answer": size}
             results["queries"].append(row)
             print(f"{name:14} oxigraph {row['oxigraph']['median_ms']:9.2f} ms   endpoint {row['pg_http']['median_ms']:9.2f} ms"
                   f"   sql {row['pg_sql']['median_ms']:9.2f} ms   answer {row['oxigraph']['answer']}"
@@ -282,7 +353,7 @@ def report(r):
     d, s, o, b = r["dataset"], r["store"], r["oxigraph"], r["store_bulk"]
     mb = lambda b: f"{b / (1 << 20):,.0f} MB"  # noqa: E731
     lines = [
-        f"# Bench: {d['triples']:,} triples ({r['products']:,} products), {r['cpus']} CPUs",
+        f"# Bench: {d['triples']:,} triples ({r['workload']}), {r['cpus']} CPUs",
         "",
         "| | pg_knowledge_base | oxigraph (RocksDB) |",
         "|---|---:|---:|",

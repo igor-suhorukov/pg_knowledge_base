@@ -36,6 +36,7 @@ x-run: &run
   tmpfs:
     - /tmp:exec
   volumes:
+    - ${KB_WATDIV_DIR:-../test/bench}:/watdiv:ro
     - ..:/src:ro
     - ${KB_WORK:-/nonexistent}:/work
     - ${KB_ENGINE_BUILD:-${HOME}/.cache/pg_accel/pg_knowledge_base/engine}/lib:/engine:ro
@@ -48,6 +49,7 @@ x-run: &run
     MAKE_JOBS: ${MAKE_JOBS:-8}
     KB_TESTS: ${KB_TESTS:-}
     KB_SETTINGS: ${KB_SETTINGS:-}
+    KB_WATDIV: ${KB_WATDIV_DIR:+1}
     KB_BENCH_PRODUCTS: ${KB_BENCH_PRODUCTS:-}
     KB_BENCH_RUNS: ${KB_BENCH_RUNS:-}
     KB_ENGINE: /engine/libkb_engine.so

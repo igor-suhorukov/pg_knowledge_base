@@ -147,15 +147,17 @@ def normal(term):
     return term
 
 
-def solutions_graph(variables, rows):
+def solutions_graph(variables, rows, *, normalize=normal, ordered=False):
     """Solutions as an RDF graph -- a blank node a solution -- so that graph
     isomorphism maps blank nodes and counts duplicates."""
     g = Graph()
-    for row in rows:
+    for index, row in enumerate(rows):
         node = BNode()
+        if ordered:
+            g.add((node, RDF.value, Literal(index)))
         g.add((node, RDF.type, SOL.Solution))
         for var, value in row.items():
-            g.add((node, SOL[var], normal(value)))
+            g.add((node, SOL[var], normalize(value)))
     return g
 
 

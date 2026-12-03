@@ -361,6 +361,15 @@ make PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config install-engine \
      KB_ENGINE=~/.cache/pg_accel/pg_knowledge_base/engine/lib/libkb_engine.so
 ```
 
+For the WatDiv queries, set `KB_WATDIV_DIR` to a directory containing the
+uncompressed WatDiv N-Triples dataset as `data.nt` and run `test/run.sh bench`.
+It runs two instances each of L1, L4 and S3 through both HTTP endpoints and
+SQL. The default workload uses the generated product catalog. Both compare
+typed bindings, duplicates, ordered results, booleans and RDF graphs outside
+the timed interval. WatDiv is by G. Aluç, O. Hartig, M. T. Özsu and
+K. Daudjee, *Diversified Stress Testing of RDF Data Management Systems*,
+ISWC 2014. [Dataset and workloads](https://dsg-uwaterloo.github.io/watdiv/).
+
 ## Licence
 
 pg_knowledge_base's files are Apache-2.0.  `src/endpoint/hba.c` carries

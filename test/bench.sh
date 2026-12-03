@@ -23,4 +23,5 @@ checkpoint_timeout = '1h'
 maintenance_work_mem = '1GB'
 ${KB_SETTINGS:-}"
 . "$KB_SRC/test/server.sh"
+/opt/kbtest/bin/python -I "$KB_SRC/test/bench/test_answers.py"
 /opt/kbtest/bin/python -I "$KB_SRC/test/bench/bench.py" "$KB_WORK" "${KB_BENCH_PRODUCTS:-50000}" "${KB_BENCH_RUNS:-5}"
