@@ -188,6 +188,41 @@ catalog changes -- DDL makes `kb.catalog_version` one more -- and reads
 those another backend compiled from `pg_stat_tmp/pg_knowledge_base`
 (`kb.r2rml_cache`, [docs/design.md §4.2](docs/design.md#42-compilation)).
 
+### Validate a catalog before publication
+
+Version 0.2 adds `kb.shacl_validate(shapes text, data_graph text)`. The first
+argument is a Turtle shapes document; the second selects one named graph by
+its absolute IRI, or `'default'`. The function reports one row per violation
+in the caller's snapshot. Mapped tables follow `kb.with_mappings` and the
+querying role's permissions and row policies. For example:
+
+```sql
+SELECT focus_node->>'value' AS item, result_path, component
+FROM kb.shacl_validate($$
+  @prefix sh: <http://www.w3.org/ns/shacl#> .
+  <urn:ProductShape> sh:targetClass <urn:Product> ;
+    sh:property [ sh:path <urn:title> ; sh:minCount 1 ] .
+$$, 'urn:catalog');
+```
+
+An empty result means the graph satisfies the supplied constraints.
+`focus_node` and `value_node` are SPARQL JSON terms, preserving IRIs,
+blank nodes, datatypes and language tags. Count violations have a NULL
+`value_node`. `source_shape` identifies the node or property shape in
+Turtle notation; use named shapes for stable identifiers across calls.
+`result_path` and `component` are IRI strings. `kb.shacl_query(shapes)`
+returns the generated SELECT for inspection.
+
+The supported SHACL Core profile covers explicit node and class targets,
+subjects and objects of a predicate, simple predicate paths, minCount,
+maxCount, datatype and all six node kinds. Class targets include subclasses
+in the chosen data graph. Datatype checks use the terms exposed by the store
+(including its canonicalization of numeric literals) and check lexical
+validity for the engine's supported numeric, boolean, date/time and duration
+constructors. Unsupported SHACL predicates, nested property shapes and
+complex paths raise an error. After installing the updated module and engine,
+existing databases can run `ALTER EXTENSION pg_knowledge_base UPDATE TO '0.2'`.
+
 ### The endpoint
 
 ```

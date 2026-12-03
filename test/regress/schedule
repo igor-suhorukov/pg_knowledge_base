@@ -7,3 +7,4 @@ test: r2rml_cache
 test: security
 test: bulk
 test: replication
+test: shacl

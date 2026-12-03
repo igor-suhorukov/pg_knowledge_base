@@ -17,6 +17,7 @@ mod query;
 mod r2rml;
 mod stats;
 mod terms;
+mod shacl;
 mod trace;
 mod update;
 mod writer;
@@ -31,7 +32,7 @@ use crate::ffi::*;
 use crate::host::{Host, MappingRow};
 use crate::query::{DatasetOptions, KbQuery};
 
-const ABI_VERSION: u32 = 2;
+const ABI_VERSION: u32 = 3;
 
 static LIBRARY_VERSION: LazyLock<CString> = LazyLock::new(|| {
     CString::new(format!(
@@ -108,6 +109,7 @@ pub struct KbApi {
         unsafe extern "C" fn(*mut http::KbHttp, i32, bool, *mut KbTrace, *mut KbError) -> i32,
     pub text_trace: unsafe extern "C" fn(KbStr, i32, bool, *mut *mut c_char, *mut KbError) -> i32,
     pub memory_peak: unsafe extern "C" fn(bool) -> i64,
+    pub shacl_query: unsafe extern "C" fn(*const KbHost, KbStr, *mut *mut c_char, *mut KbError) -> i32,
 }
 
 unsafe extern "C" fn kb_version() -> *const c_char {
@@ -549,6 +551,18 @@ unsafe extern "C" fn kb_mapping_check(
     }
 }
 
+unsafe extern "C" fn kb_shacl_query(host: *const KbHost, shapes: KbStr, query: *mut *mut c_char, err: *mut KbError) -> i32 {
+    unsafe {
+        guard(err, || {
+            if query.is_null() {
+                return Err(EngineError::invalid("a NULL output argument"));
+            }
+            *query = c_string(&shacl::compile(&Host::new(host)?, shapes.as_str()?)?);
+            Ok(())
+        })
+    }
+}
+
 unsafe extern "C" fn kb_direct_mapping(
     tables_json: *const c_char,
     base_iri: *const c_char,
@@ -597,6 +611,7 @@ static API: KbApi = KbApi {
     http_trace: http::kb_http_trace,
     text_trace: kb_text_trace,
     memory_peak: kb_memory_peak,
+    shacl_query: kb_shacl_query,
 };
 
 /// The table of entry points, for the ABI version the caller was built

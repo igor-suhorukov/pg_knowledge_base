@@ -54,6 +54,7 @@ PG_FUNCTION_INFO_V1(kb_term_key);
 PG_FUNCTION_INFO_V1(kb_check_mapping);
 PG_FUNCTION_INFO_V1(kb_direct_mapping_json);
 PG_FUNCTION_INFO_V1(kb_engine_version);
+PG_FUNCTION_INFO_V1(kb_shacl_query);
 PG_FUNCTION_INFO_V1(kb_mappings_changed_trigger);
 
 static char *
@@ -611,6 +612,23 @@ kb_direct_mapping_json(PG_FUNCTION_ARGS)
 	if (rc != KB_OK)
 		kb_raise(&err, "generating a direct mapping");
 	PG_RETURN_TEXT_P(cstring_to_text(kb_take_string(document)));
+}
+
+/* Compile the shapes separately so that kb.sparql runs the validation in
+ * the selected dataset, using its regular streaming and conversion paths. */
+Datum
+kb_shacl_query(PG_FUNCTION_ARGS)
+{
+	const KbApi *api = kb_api();
+	KbError		err = {0};
+	char	   *query = NULL;
+	int32		rc;
+	KbCall	   *call = kb_call_begin(false, "compiling SHACL shapes");
+
+	rc = api->shacl_query(&call->host, kb_str(opt_text(fcinfo, 0)), &query, &err);
+	kb_call_check(call, rc, &err);
+	kb_call_finish(call);
+	PG_RETURN_TEXT_P(cstring_to_text(kb_take_string(query)));
 }
 
 /* kb.engine_version() RETURNS text */

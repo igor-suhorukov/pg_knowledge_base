@@ -47,7 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KB_ABI_VERSION		2
+#define KB_ABI_VERSION		3
 
 /* Status codes of the entry points */
 #define KB_OK					0
@@ -409,6 +409,7 @@ typedef struct KbApi
 	int32_t		(*http_trace) (KbHttp *http, int32_t max_bytes, bool raw, KbTrace *trace, KbError *err);
 	int32_t		(*text_trace) (KbStr text, int32_t max_bytes, bool raw, char **out, KbError *err);
 	int64_t		(*memory_peak) (bool reset);
+	int32_t		(*shacl_query) (const KbHost *host, KbStr shapes, char **query, KbError *err);
 } KbApi;
 
 typedef const KbApi *(*kb_engine_api_fn) (uint32_t abi_version);

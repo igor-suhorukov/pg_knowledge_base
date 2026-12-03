@@ -22,7 +22,7 @@ OBJS = \
 	src/endpoint/tls.o
 
 EXTENSION = pg_knowledge_base
-DATA = sql/pg_knowledge_base--0.1.sql
+DATA = sql/pg_knowledge_base--0.1.sql sql/pg_knowledge_base--0.1--0.2.sql
 PGFILEDESC = "pg_knowledge_base - oxigraph's SPARQL engine, an RDF store, R2RML and a SPARQL endpoint"
 PG_CPPFLAGS = -I$(srcdir)/include -I$(srcdir)/src
 SHLIB_LINK = -ldl -lssl -lcrypto
