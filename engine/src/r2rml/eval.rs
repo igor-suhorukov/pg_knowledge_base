@@ -238,14 +238,14 @@ impl Context<'_> {
 
     fn literal(&self, map: &CMap, value: &str, class: Option<i32>) -> Term {
         if let Some(language) = &map.language {
-            return Literal::new_language_tagged_literal_unchecked(value.to_owned(), language.clone()).into();
+            return Literal::new_language_tagged_unchecked(value.to_owned(), language.clone()).into();
         }
         if let Some(datatype) = &map.datatype {
-            return Literal::new_typed_literal(value.to_owned(), datatype.clone()).into();
+            return Literal::new_typed_unchecked(value.to_owned(), datatype.clone()).into();
         }
         match class.and_then(natural_datatype) {
-            Some(dt) => Literal::new_typed_literal(value.to_owned(), NamedNode::new_unchecked(dt)).into(),
-            None => Literal::new_simple_literal(value.to_owned()).into(),
+            Some(dt) => Literal::new_typed_unchecked(value.to_owned(), NamedNode::new_unchecked(dt)).into(),
+            None => Literal::from(value.to_owned()).into(),
         }
     }
 }
@@ -359,7 +359,7 @@ fn template_is_absolute(parts: &[CPart]) -> bool {
 impl Context<'_> {
     pub(crate) fn bind(&self, map: &CMap, term: &Term) -> Bind {
         if let CValue::Constant(_, k) = &map.value {
-            return if *k == key::term_key(term.as_ref()).0 {
+            return if *k == key::term_key(term).0 {
                 Bind::Any
             } else {
                 Bind::Never
@@ -400,10 +400,10 @@ impl Context<'_> {
                 if let Some(dt) = expected_datatype {
                     // the key's canonical datatype: xsd:int is xsd:integer
                     let made = key::literal_key(
-                        Literal::new_typed_literal(l.value().to_owned(), NamedNode::new_unchecked(dt)).as_ref(),
+                        &Literal::new_typed_unchecked(l.value().to_owned(), NamedNode::new_unchecked(dt)),
                     )
                     .0;
-                    if made != key::literal_key(l.as_ref()).0 {
+                    if made != key::literal_key(l).0 {
                         return Bind::Never;
                     }
                 }
@@ -834,14 +834,14 @@ impl VirtualSet {
     pub fn estimate_predicate(
         &self,
         host: &Host,
-        predicate: &Tk,
+        predicate: Option<&Tk>,
         graph_name: Option<Option<&Tk>>,
     ) -> EResult<Option<(f64, f64, f64)>> {
-        let tasks = self.tasks(Some(predicate), graph_name);
+        let tasks = self.tasks(predicate, graph_name);
         if tasks.len() > ESTIMATED_UNITS {
             return Ok(None);
         }
-        let terms = [None, bound_term(host, Some(predicate))?, None, bound_term(host, graph_name.flatten())?];
+        let terms = [None, bound_term(host, predicate)?, None, bound_term(host, graph_name.flatten())?];
         let (mut triples, mut subjects, mut objects) = (0.0, 0.0, 0.0);
         for task in &tasks {
             let ctx = task.ctx();
@@ -1349,7 +1349,7 @@ impl VirtualSet {
                             place: &query.place,
                         };
                         if let Some(t) = ctx.generate(m, &r)? {
-                            if key::term_key(t.as_ref()).0 == graph.key {
+                            if key::term_key(&t).0 == graph.key {
                                 return Ok(true);
                             }
                         }

@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use oxrdf::vocab::rdf;
-use oxrdf::{Graph, Literal, NamedNode, NamedOrBlankNode, NamedOrBlankNodeRef, Term};
+use oxrdf::{Graph, Literal, NamedNode, NamedOrBlankNode, Term};
 use oxrdfio::{RdfFormat, RdfParser};
 
 use crate::error::{EResult, EngineError};
@@ -56,7 +56,7 @@ fn node_text(node: &NamedOrBlankNode) -> String {
 impl Reader<'_> {
     fn values(&self, subject: &NamedOrBlankNode, predicate: &NamedNode) -> Vec<Term> {
         self.graph
-            .objects_for_subject_predicate(NamedOrBlankNodeRef::from(subject), predicate)
+            .objects_for_subject_predicate(subject, predicate)
             .collect()
     }
 
@@ -128,7 +128,7 @@ impl Reader<'_> {
             None => None,
             Some(Term::Literal(l)) if l.language().is_none() => {
                 let tag = l.value();
-                let checked = Literal::new_language_tagged_literal("", tag.to_owned()).map_err(|e| {
+                let checked = Literal::new_language_tagged("", tag.to_owned()).map_err(|e| {
                     nonconforming(format!("\"{tag}\" is not a language tag: {e}"))
                 })?;
                 // a valid tag's language is ISO 639's, of two or three letters
@@ -340,7 +340,7 @@ pub fn read_mapping(graph: &Graph) -> EResult<Mapping> {
         .triples_for_predicate(&rr("logicalTable"))
         .map(|t| t.subject)
         .collect();
-    for typed in graph.subjects_for_predicate_object(&rdf::TYPE, &rr("TriplesMap")) {
+    for typed in graph.subjects_for_predicate_object(&rdf::TYPE, &rr("TriplesMap").into()) {
         if !ids.contains(&typed) {
             ids.push(typed);
         }

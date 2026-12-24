@@ -2,17 +2,20 @@
 //! The optimizer's estimates (docs/design.md §2.4): sparopt orders a query's
 //! joins, and chooses between nested loops and hash joins, by the quads it
 //! expects of each pattern, which spareval asks the dataset for
-//! (QueryableDataset's internal_quad_count_estimate and the others,
-//! dataset.rs).  The store's quads are counted, up to STORE_COUNT, then
-//! estimated by PostgreSQL's planner; the mappings' are estimated by the
-//! plans of their SQL (r2rml/eval.rs), and a lookup of a query that reads
-//! them costs LOOKUP_ROWS (internal_lookup_cost_estimate).  kb.statistics =
+//! through QueryableDataset (dataset.rs). The store's quads are counted up
+//! to STORE_COUNT, then estimated by PostgreSQL's planner. The mappings'
+//! estimates come from plans of their SQL (r2rml/eval.rs). kb.statistics =
 //! off leaves sparopt to the query's shape.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use oxrdf::GraphName;
 use rustc_hash::FxHashSet;
+use spareval::QueryableDataset;
+use spargebra::algebra::{PropertyPathExpression as Path, QueryExpression};
+use spargebra::term::{NamedNodePattern, TermPattern};
 
+use crate::dataset::KbDataset;
 use crate::error::EResult;
 use crate::host::{Graphs, Host};
 use crate::key::{self, DEFAULT_GRAPH, Key};
@@ -28,15 +31,46 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+/// sparopt currently compares a fixed estimate for a path with the store's
+/// measured triple count. For a join of just a constant-ended p* or p+ and
+/// a triple, the path reaches at most one node per edge plus its starting
+/// node. When that is smaller, start there and probe the triple's index.
+/// Only the join order is prescribed. No estimate limits the results.
+pub fn plan_path_join(mut expr: &mut QueryExpression, dataset: &KbDataset) {
+    use QueryExpression as E;
+    use TermPattern::Variable;
+
+    while let E::Project { inner, .. } | E::Group { inner, .. } | E::OrderBy { inner, .. }
+        | E::Slice { inner, .. } | E::Distinct { inner } | E::Reduced { inner } = expr
+    {
+        expr = inner;
+    }
+    let E::Join { left, right } = expr else { return };
+    let (path, bgp) = if matches!(**left, E::Path { .. }) { (left, right) } else { (right, left) };
+    let E::Path { subject, path: steps, object } = path.as_ref() else { return };
+    let var = match (subject, object) {
+        (Variable(v), TermPattern::NamedNode(_)) | (TermPattern::NamedNode(_), Variable(v)) => v,
+        _ => return,
+    };
+    let (Path::ZeroOrMorePath(step) | Path::OneOrMorePath(step)) = steps else { return };
+    let Path::Link(link) = step.as_ref() else { return };
+    let E::Bgp { patterns } = bgp.as_ref() else { return };
+    let [triple] = patterns.as_slice() else { return };
+    let (Variable(s), NamedNodePattern::NamedNode(p), Variable(o)) =
+        (&triple.subject, &triple.predicate, &triple.object) else { return };
+    if s == o || (s != var && o != var) {
+        return;
+    }
+    let count = |p| dataset.quad_count(None, Some(p), None, Some(&GraphName::DefaultGraph)).value();
+    if let (Some(edges), Some(rows)) = (count(link), count(p))
+        && edges.saturating_add(1) < rows
+    {
+        *expr = E::Lateral { left: path.clone(), right: bgp.clone() };
+    }
+}
+
 /// The store's quads an estimate counts; past them, the planner's estimate
 const STORE_COUNT: u64 = 10_000;
-
-/// The rows a scan of a mapping's SQL reads in the time of one lookup of a
-/// bound term -- a query planned and run, some 0.7 ms, against some 3 us a
-/// row: what a nested loop pays for each row of its left side when the query
-/// reads the mappings, sparopt's lookup cost.  A lookup of the store alone is
-/// an index scan, which sparopt prices as one row.
-pub const LOOKUP_ROWS: f64 = 256.0;
 
 /// A scan of kb.quads as SQL conditions, its keys as parameters
 fn conditions(s: Option<&Key>, p: Option<&Key>, o: Option<&Key>, graphs: Graphs<'_>, params: &mut Vec<String>) -> String {
@@ -78,18 +112,18 @@ pub fn store_quads(host: &Host, s: Option<&Key>, p: Option<&Key>, o: Option<&Key
 }
 
 /// A predicate's quads in the store, and their distinct subjects and objects
-pub fn store_predicate(host: &Host, p: &Key, graphs: Graphs<'_>) -> EResult<(u64, u64, u64)> {
+pub fn store_predicate(host: &Host, p: Option<&Key>, graphs: Graphs<'_>) -> EResult<(u64, u64, u64)> {
     let mut subjects: FxHashSet<Key> = FxHashSet::default();
     let mut objects: FxHashSet<Key> = FxHashSet::default();
     let mut n = 0;
-    for quad in host.quads(None, Some(p), None, graphs)? {
+    for quad in host.quads(None, p, None, graphs)? {
         let q = quad?;
         subjects.insert(q[0]);
         objects.insert(q[2]);
         n += 1;
         if n >= STORE_COUNT {
             let mut params = Vec::new();
-            let cond = conditions(None, Some(p), None, graphs, &mut params);
+            let cond = conditions(None, p, None, graphs, &mut params);
             let triples = host.sql_estimate(&format!("SELECT 1 FROM kb.quads WHERE {cond}"), &params)?;
             let s = host.sql_estimate(&format!("SELECT DISTINCT s FROM kb.quads WHERE {cond}"), &params)?;
             let o = host.sql_estimate(&format!("SELECT DISTINCT o FROM kb.quads WHERE {cond}"), &params)?;

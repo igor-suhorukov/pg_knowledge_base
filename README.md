@@ -20,31 +20,25 @@ access method, are in [docs/design.md](docs/design.md).
 
 ## Status
 
-As of 2026-11-24, built and tested against:
+The 2026-12-24 build uses these versions.
 
 | | |
 |---|---|
 | PostgreSQL | 19.0, the official image `postgres:19.0-trixie` (PGDG's `19.0-2.pgdg13+1`), unmodified |
-| oxigraph | [`igor-suhorukov/oxigraph`](https://github.com/igor-suhorukov/oxigraph) at `31cbce3f133` (`0.6.0-dev`, branch `sparql-optimizer-statistics`), its crates git dependencies of `engine/Cargo.toml` |
+| oxigraph | [`oxigraph/oxigraph` at `9f49c798908`](https://github.com/oxigraph/oxigraph/commit/9f49c7989088bebb67ed9e2bc6c1a819cd591401) (`0.6.0-dev`) |
 | Rust | 1.99 |
 
-- Every leg of `test/run.sh` passes: `checks` (the ABI's two
-  declarations agree), `engine`,
-  `enginetest`, `suite` (7 files: store, sparql, update, r2rml, security,
-  bulk, replication; then nopreload, on a server that does not preload the
-  module), `r2rml`, `sparql`, `endpoint`, and, named, `otel`; the default
-  ones also as a GitHub runner runs them (`.github/workflows/build.yml`).
-- The W3C SPARQL 1.1 query and update test cases: 990 pass, none fails; 11
-  differ as oxigraph's own store differs from them -- it keeps literals as
-  values, `"01"^^xsd:integer` as `1` -- and 6 are skipped, as oxigraph's
-  testsuite skips them.
-- The W3C RDB2RDF test cases of R2RML and the Direct Mapping, from Ontop's
-  checkout: 95 of 95.
-- The endpoint: 88 checks of the protocol, the graph store, a second
-  database's paths, logins by `pg_hba.conf` line, TLS, sessions, cancels,
-  from a local and a remote client, and 8 of its limits.
-- Traces: 25 checks of the spans pg_otel_probe (`38a52ca`) writes, read
-  back from its agent's Arrow IPC files.
+- The Docker build passes the ABI checks, 14 Rust unit tests, 10 PostgreSQL
+  regression files and the test without preloading the extension.
+- The W3C SPARQL suite has 990 passes and no failures. Of the 11 expected
+  differences, ten concern literal values (the store keeps `"01"^^xsd:integer`
+  as `1`) and one concerns `BNODE(str)`. The runner skips the same seven
+  cases as upstream.
+- All 95 W3C RDB2RDF tests for R2RML and the Direct Mapping pass.
+- The endpoint passes 97 checks from local and remote clients, plus 8
+  checks of limits and 4 of reloads. The tests cover the protocol, graph
+  store, database paths, authentication, TLS, sessions and cancellation.
+- All 25 tracing checks pass against pg_otel_probe (`38a52ca`).
 
 ## What it does
 
@@ -70,6 +64,8 @@ As of 2026-11-24, built and tested against:
   security; a basic graph pattern over them, with its OPTIONALs, EXISTS and
   simple FILTERs, is one SQL query.  The optimizer's estimates of the
   patterns are the store's counts and the plans of the mappings' SQL.
+  Use `kb.sparql_explain()` to inspect join order and `SET kb.statistics = off`
+  to compare it with the optimizer's default estimates.
   `kb.direct_mapping()` writes the W3C Direct Mapping of tables.
 - **Traces.** With pg_otel_probe (pg_opentelemetry_probe) preloaded beside
   it, the probe's span of a statement that runs SPARQL
@@ -315,21 +311,28 @@ commit as its span's children (docs/design.md §2.8).
 
 ## A table access method?
 
-No, not now (docs/design.md §3.5).  The engine drives its scans of the
-store's btree indexes itself, so a table access method would give SPARQL
-nothing of the planner's, and would change only the heap -- a fifth of the
-store's bytes -- while it took on MVCC, WAL, replication and VACUUM, which
-heap gives for nothing.  At 3.6 million triples the store answered as fast
-as oxigraph's server or faster -- 4 to 8 times on queries that are nested
-loops of lookups (docs/design.md §6).  The gaps are elsewhere:
+The engine scans PostgreSQL's btree indexes directly. A new table access
+method would replace the heap, which accounts for about a fifth of the
+store's bytes, and would have to provide MVCC, WAL, replication and VACUUM
+([design §3.5](docs/design.md#35-a-table-access-method)).
 
-| 3,577,116 triples | pg_knowledge_base | oxigraph (RocksDB) |
+The 2026-12-24 benchmark used PostgreSQL 19.0 and upstream Oxigraph
+`9f49c798908`. All 15 answers matched across SQL and the two HTTP servers.
+Query times are medians of five runs after warm-up. The PostgreSQL column
+gives HTTP times followed by SQL times in parentheses. See
+[design §6](docs/design.md#6-measurements) for the methodology and the
+comparison with the previous fork.
+
+| 3,577,116 triples | pg_knowledge_base | Oxigraph (RocksDB) |
 |---|---:|---:|
-| on disk | 1,613 MB, 473 B a quad | 324 MB, 95 B a triple |
-| load | 43.8 s, one transaction | 1.5 s, a bulk loader on 16 threads |
-| bulk load (`bulk => true`) | 19.1 s, 392 B a quad | -- |
-| a lookup (one product's triples) | 0.65 ms (SQL: 0.14 ms) | 0.54 ms |
-| an aggregate over 200,000 offers | 1.17 s | 9.76 s |
+| on disk | 1,613 MiB, 473 B/quad | 512 MiB, 150 B/triple |
+| load | 37.4 s, one transaction | 1.5 s, bulk loader |
+| after loading | 0.3 s for `VACUUM (ANALYZE)` | 1.5 s for `oxigraph optimize` |
+| bulk load (`bulk => true`) | 12.8 s, 392 B/quad | -- |
+| one product's triples | 0.44 ms (0.22 ms) | 0.51 ms |
+| products of a type and its subtypes | 2.76 ms (1.86 ms) | 782.93 ms |
+| offers grouped by vendor country | 582.52 ms (587.95 ms) | 649.46 ms |
+| reviews grouped by reviewer country | 167.43 ms (163.32 ms) | 43.81 ms |
 
 Density is mostly in the indexes, where prefix compression would close it:
 indexes built rather than grown first -- `bulk => true`, or `REINDEX TABLE
@@ -372,17 +375,20 @@ probe is looked up by name at run time -- so only the `otel` legs need the
 probe's repository (`KB_OTEL_PROBE_REPO`), and they run only when named, or
 by `all` with `KB_OTEL=1`.
 
-oxigraph's crates are git dependencies of `engine/Cargo.toml` on one commit
-of oxigraph's repository, now the fork `igor-suhorukov/oxigraph`; to move
-to another commit, change the seven `rev`s together.  `test/run.sh fetch`
-fetches the commit with its submodules -- 625 MB in cargo's cache, once --
-and takes the lockfile into the tree when cargo resolved it again;
-`engine`, `enginetest` and `oxigraph` run it first when the cache lacks
-what `engine/Cargo.toml` and `engine/Cargo.lock` name, and then build
-offline from the lockfile as it is.  No build reads a local checkout of
-oxigraph.  oxigraph's published crates (0.5.12 on crates.io) are older
-than the API the engine is written against: the move to them waits for
-0.6.  The extension needs OpenSSL; the engine, Rust 1.99.
+The engine uses seven crates from the same upstream Oxigraph commit.
+To update them, change all seven `rev` values in `engine/Cargo.toml` and run
+`test/run.sh fetch`. Commit the resulting `engine/Cargo.lock` with the
+manifest. The build scripts fetch missing dependencies automatically, then
+build offline with the lockfile. The benchmark builds the Oxigraph CLI
+from the same Cargo checkout. The extension needs OpenSSL and the engine
+needs Rust 1.99.
+
+Once the optimizer APIs ship on crates.io, replace each Git dependency
+with its own published version and keep its feature flags. The crates
+have different version numbers. Also update `OXIGRAPH_VERSION` in
+`engine/src/lib.rs` and the CLI build in `test/engine.sh` and `test/run.sh`.
+The benchmark currently locates and identifies the CLI source through
+the engine's Git dependencies.
 
 The default build needs public sources only: the dev image is PostgreSQL
 19's official image (`postgres:19.0-trixie`, `KB_PG_TAG`) with PGDG's PGXS

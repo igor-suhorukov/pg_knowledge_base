@@ -136,9 +136,9 @@ SELECT ?p ?n ?a WHERE { ?p a ex:Person . OPTIONAL { ?p ex:name ?n } OPTIONAL { ?
 -- here too few, spareval's
 SELECT pd_check('PREFIX ex: <http://example.com/v#>
 SELECT ?n ?a ?c WHERE { ?p ex:name ?n . OPTIONAL { ?p ex:age ?a FILTER(?a > 30) } OPTIONAL { ?p ex:city ?c } }');
-                                  pd_check                                  
-----------------------------------------------------------------------------
- same: Project LeftJoin LeftJoin QuadPattern Filter QuadPattern QuadPattern
+                                         pd_check                                         
+------------------------------------------------------------------------------------------
+ same: Project ForLoopLeftJoin ForLoopLeftJoin QuadPattern Filter QuadPattern QuadPattern
 (1 row)
 
 -- a pattern after an OPTIONAL, with a variable only the OPTIONAL binds:
@@ -185,9 +185,9 @@ SELECT ?p WHERE { ?p ex:city ?c ; ex:name ?n . FILTER(?c = <http://example.com/c
 -- a variable predicate a FILTER restricts to IRIs: the union of their patterns
 SELECT pd_check('PREFIX ex: <http://example.com/v#>
 SELECT ?n ?prop ?v WHERE { ?p ex:name ?n ; ?prop ?v . FILTER(?prop IN (ex:age, ex:city, ex:boss)) }');
-               pd_check                
----------------------------------------
- same: Project Join StaticBindings SQL
+         pd_check         
+--------------------------
+ same: Project Filter SQL
 (1 row)
 
 SELECT * FROM kb.sparql('PREFIX ex: <http://example.com/v#>
@@ -478,17 +478,17 @@ SELECT ?n (COUNT(*) AS ?ways) WHERE { ?p ex:name ?n ; ^ex:boss/ex:boss ?x } GROU
 SET kb.statistics = off;
 SELECT pd_check('PREFIX ex: <http://example.com/v#>
 SELECT ?n ?b WHERE { ?p ex:name ?n . OPTIONAL { ?p ex:boss ?x . ?x ex:name ?b } ?p ?any ?v }');
-                                pd_check                                
-------------------------------------------------------------------------
- same: Project LeftJoin Lateral QuadPattern QuadPattern QuadPattern SQL
+                          pd_check                          
+------------------------------------------------------------
+ same: Project LeftJoin Lateral QuadPattern QuadPattern SQL
 (1 row)
 
 RESET kb.statistics;
 SELECT pd_check('PREFIX ex: <http://example.com/v#>
 SELECT ?n ?b WHERE { ?p ex:name ?n . OPTIONAL { ?p ex:boss ?x . ?x ex:name ?b } ?p ?any ?v }');
-                        pd_check                         
----------------------------------------------------------
- same: Project LeftJoin Join QuadPattern QuadPattern SQL
+                          pd_check                          
+------------------------------------------------------------
+ same: Project LeftJoin Lateral QuadPattern QuadPattern SQL
 (1 row)
 
 -- Identical absolute IRI templates join on native int4/int8 columns.

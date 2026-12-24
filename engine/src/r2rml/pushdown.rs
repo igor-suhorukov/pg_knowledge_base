@@ -55,7 +55,6 @@ use rustc_hash::FxHashSet;
 use siphasher::sip128::{Hasher128, SipHasher24};
 use std::hash::Hasher;
 use spareval::{QueryEvaluationError, QueryEvaluator, QuerySolutionIter, ServiceHandler};
-use spargebra::Query;
 use spargebra::algebra::{PropertyPathExpression, QueryExpression};
 use spargebra::term::{NamedNodePattern, TermPattern, TriplePattern};
 
@@ -441,13 +440,7 @@ pub struct Plan {
 /// The query with its basic graph patterns cut, the parts SQL answers made
 /// SERVICEs, and the plans of those, in the order of their numbers.  The
 /// caller gives each to spareval through handlers().
-pub fn rewrite(query: &mut Query, host: &Host, vset: &VirtualSet) -> EResult<Vec<Rc<Plan>>> {
-    let expression = match query {
-        Query::Select(q) => &mut q.expression,
-        Query::Construct(q) => &mut q.expression,
-        Query::Describe(q) => &mut q.pattern,
-        Query::Ask(q) => &mut q.expression,
-    };
+pub fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &VirtualSet) -> EResult<Vec<Rc<Plan>>> {
     let e = flatten(std::mem::replace(expression, QueryExpression::Bgp { patterns: Vec::new() }));
     let mut rewriter = Rewriter {
         host: *host,
@@ -1280,7 +1273,7 @@ impl Rewriter<'_> {
     /// than STORE_ROWS quads
     fn link(&self, predicate: &NamedNode, inverse: bool) -> EResult<Option<Steps>> {
         let term = Term::from(predicate.clone());
-        let pkey = key::term_key(term.as_ref()).0;
+        let pkey = key::iri_key(predicate.as_str());
         let mut found: Vec<[Key; 4]> = Vec::new();
         for quad in self.host.quads(None, Some(&pkey), None, Graphs::One(&DEFAULT_GRAPH))? {
             found.push(quad?);
@@ -1709,12 +1702,12 @@ impl Rewriter<'_> {
         let pos = [Some(s), Some(predicate), Some(o), g];
         let predicate_keys: Vec<Key> = predicates
             .iter()
-            .map(|p| key::term_key(Term::from(p.clone()).as_ref()).0)
+            .map(|p| key::iri_key(p.as_str()))
             .collect();
 
         // the store's quads of the pattern: a few go into the SQL
         let key_of = |p: &Option<Pos>| match p {
-            Some(Pos::Const(t)) => Some(key::term_key(t.as_ref()).0),
+            Some(Pos::Const(t)) => Some(key::term_key(t).0),
             _ => None,
         };
         let (ks, ko) = (key_of(&pos[S]), key_of(&pos[O]));
@@ -2161,8 +2154,8 @@ fn literal_key(l: &Literal) -> Option<(String, String)> {
     }
     // xsd:integer, and the datatypes the key keeps as one (xsd:int, ...)
     let i = Integer::from_str(l.value()).ok()?;
-    let canonical = Literal::new_typed_literal(i.to_string(), xsd::INTEGER);
-    (key::literal_key(canonical.as_ref()).0 == key::literal_key(l.as_ref()).0)
+    let canonical = Literal::new_typed_unchecked(i.to_string(), xsd::INTEGER);
+    (key::literal_key(&canonical).0 == key::literal_key(l).0)
         .then(|| ("Li".to_owned(), i.to_string()))
 }
 
@@ -2193,12 +2186,12 @@ fn key_term(tag: &str, key: &str, mappings: &[Rc<Compiled>]) -> EResult<Term> {
     Ok(match tag {
         "I" => NamedNode::new(key.to_owned()).map_err(|_| bad("an IRI"))?.into(),
         "S" => oxrdf::BlankNode::new(key.to_owned()).map_err(|_| bad("a blank node's label"))?.into(),
-        "Ls" => Literal::new_simple_literal(key.to_owned()).into(),
-        "Li" => Literal::new_typed_literal(key.to_owned(), xsd::INTEGER).into(),
-        "Lb" => Literal::new_typed_literal(key.to_owned(), xsd::BOOLEAN).into(),
+        "Ls" => Literal::from(key.to_owned()).into(),
+        "Li" => Literal::new_typed_unchecked(key.to_owned(), xsd::INTEGER).into(),
+        "Lb" => Literal::new_typed_unchecked(key.to_owned(), xsd::BOOLEAN).into(),
         _ => {
             if let Some(language) = tag.strip_prefix("L@") {
-                Literal::new_language_tagged_literal(key.to_owned(), language.to_owned())
+                Literal::new_language_tagged(key.to_owned(), language.to_owned())
                     .map_err(|_| bad("a string in a language"))?
                     .into()
             } else if let Some(prefix) = tag.strip_prefix('B') {
@@ -2290,12 +2283,12 @@ fn map_key(ctx: &Context<'_>, map: &CMap) -> Option<(KeySql, KeySql)> {
                             )
                         });
                     }
-                    let dt = map.datatype.as_ref().map(NamedNode::as_ref);
-                    if class == KB_SQL_STRING && text_oid(*c) && dt.is_none_or(|d| d == xsd::STRING) {
+                    let dt = map.datatype.as_ref();
+                    if class == KB_SQL_STRING && text_oid(*c) && dt.is_none_or(|d| d == &xsd::STRING) {
                         Some((KeySql::Tag("Ls".to_owned()), KeySql::Sql(format!("{col}::text"))))
-                    } else if class == KB_SQL_INTEGER && dt.is_none_or(|d| d == xsd::INTEGER) {
+                    } else if class == KB_SQL_INTEGER && dt.is_none_or(|d| d == &xsd::INTEGER) {
                         Some((KeySql::Tag("Li".to_owned()), KeySql::Sql(format!("{col}::text"))))
-                    } else if class == KB_SQL_BOOLEAN && dt.is_none_or(|d| d == xsd::BOOLEAN) {
+                    } else if class == KB_SQL_BOOLEAN && dt.is_none_or(|d| d == &xsd::BOOLEAN) {
                         Some((KeySql::Tag("Lb".to_owned()), KeySql::Sql(eval::value_sql(ctx, *c))))
                     } else {
                         None
@@ -3277,8 +3270,8 @@ fn satisfies(t: &Term, r: &Restriction) -> bool {
             _ => false,
         },
         Restriction::OneOf(terms) => {
-            let k = key::term_key(t.as_ref()).0;
-            terms.iter().any(|x| key::term_key(x.as_ref()).0 == k)
+            let k = key::term_key(t).0;
+            terms.iter().any(|x| key::term_key(x).0 == k)
         }
     }
 }
@@ -3369,7 +3362,7 @@ fn solution(host: &Host, plan: &Plan, row: &[Option<String>]) -> EResult<Option<
             return Ok(None);
         };
         let t = key_term(tag, k, &plan.mappings)?;
-        keys[i] = Some(key::term_key(t.as_ref()).0);
+        keys[i] = Some(key::term_key(&t).0);
         values[i] = Some(t);
     }
     for ((g, p), (b_col, cols)) in plan.patterns.iter().zip(&plan.columns) {
@@ -3390,7 +3383,7 @@ fn solution(host: &Host, plan: &Plan, row: &[Option<String>]) -> EResult<Option<
     for &(col, i) in &plan.exists {
         if row.get(col).and_then(|v| v.as_deref()) == Some("t") {
             let t = Term::from(Literal::from(true));
-            keys[i] = Some(key::term_key(t.as_ref()).0);
+            keys[i] = Some(key::term_key(&t).0);
             values[i] = Some(t);
         }
     }
@@ -3473,13 +3466,13 @@ fn matched(
             let made = quad[r].as_ref();
             match &p.pos[r] {
                 Some(Pos::Const(t)) => {
-                    if made.map(|m| key::term_key(m.as_ref()).0) != Some(key::term_key(t.as_ref()).0) {
+                    if made.map(|m| key::term_key(m).0) != Some(key::term_key(t).0) {
                         return Ok(false);
                     }
                 }
                 Some(Pos::Var(v)) => {
                     let Some(made) = made else { return Ok(false) };
-                    let k = key::term_key(made.as_ref()).0;
+                    let k = key::term_key(made).0;
                     let i = plan
                         .variables
                         .iter()
@@ -3505,19 +3498,20 @@ fn matched(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use spargebra::Query;
 
     #[test]
     fn literal_keys() {
-        let int = |v: &str, dt: NamedNode| literal_key(&Literal::new_typed_literal(v.to_owned(), dt));
+        let int = |v: &str, dt: NamedNode| literal_key(&Literal::new_typed_unchecked(v.to_owned(), dt));
         assert_eq!(int("007", xsd::INTEGER), Some(("Li".into(), "7".into())));
         assert_eq!(int("7", xsd::INT), Some(("Li".into(), "7".into())));
         assert_eq!(int("1", xsd::BOOLEAN), Some(("Lb".into(), "true".into())));
         assert_eq!(int("1.50", xsd::DECIMAL), None);
         assert_eq!(
-            literal_key(&Literal::new_language_tagged_literal_unchecked("a", "EN")),
+            literal_key(&Literal::new_language_tagged_unchecked("a", "EN")),
             Some(("L@en".into(), "a".into()))
         );
-        assert_eq!(literal_key(&Literal::new_simple_literal("a")), Some(("Ls".into(), "a".into())));
+        assert_eq!(literal_key(&Literal::from("a")), Some(("Ls".into(), "a".into())));
     }
 
     fn bgps(e: &QueryExpression, out: &mut Vec<usize>) {

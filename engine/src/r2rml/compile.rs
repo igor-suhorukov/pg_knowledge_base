@@ -165,7 +165,7 @@ impl Compiler<'_> {
             })
         };
         let value = match &map.value {
-            TermMapValue::Constant(t) => CValue::Constant(t.clone(), key::term_key(t.as_ref()).0),
+            TermMapValue::Constant(t) => CValue::Constant(t.clone(), key::term_key(t).0),
             TermMapValue::Column(c) => CValue::Column(col(c)?),
             TermMapValue::Template(t) => CValue::Template(
                 t.parts
@@ -201,7 +201,7 @@ impl Compiler<'_> {
 }
 
 fn constant(term: Term) -> CMap {
-    let key = key::term_key(term.as_ref()).0;
+    let key = key::term_key(&term).0;
     let term_type = match &term {
         Term::Literal(_) => TermType::Literal,
         Term::BlankNode(_) => TermType::BlankNode,
@@ -634,11 +634,11 @@ impl Reader<'_> {
             1 => BlankNode::new_unchecked(self.string()?).into(),
             2 => {
                 let value = self.string()?;
-                Literal::new_language_tagged_literal_unchecked(value, self.string()?).into()
+                Literal::new_language_tagged_unchecked(value, self.string()?).into()
             }
             _ => {
                 let value = self.string()?;
-                Literal::new_typed_literal(value, NamedNode::new_unchecked(self.string()?)).into()
+                Literal::new_typed_unchecked(value, NamedNode::new_unchecked(self.string()?)).into()
             }
         })
     }
@@ -758,7 +758,7 @@ mod tests {
                 parent: None,
                 subject: iri,
                 predicate: constant(NamedNode::new_unchecked("http://example.com/p").into()),
-                object: constant(Literal::new_typed_literal("7", NamedNode::new_unchecked("http://www.w3.org/2001/XMLSchema#integer")).into()),
+                object: constant(Literal::new_typed_unchecked("7", NamedNode::new_unchecked("http://www.w3.org/2001/XMLSchema#integer")).into()),
                 graphs: Vec::new(),
             },
         ];

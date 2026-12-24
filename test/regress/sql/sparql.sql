@@ -100,3 +100,32 @@ FROM salaries s
 JOIN kb.sparql('SELECT ?name ?age WHERE { ?p <http://xmlns.com/foaf/0.1/name> ?name ; <http://xmlns.com/foaf/0.1/age> ?age }')
      AS t(name text, age int) USING (name)
 ORDER BY s.name;
+
+-- A small hierarchy joined to a larger predicate. The path should run
+-- once, including its zero-length match, in either order of the operands.
+BEGIN;
+DO $test$
+DECLARE
+    q text := 'SELECT (COUNT(?p) AS ?n) WHERE { ?t <urn:parent>* <urn:root> . ?p <urn:kind> ?t }';
+    plan jsonb;
+    n int;
+BEGIN
+    PERFORM kb.load('<urn:child> <urn:parent> <urn:root> .
+                     <urn:leaf> <urn:parent> <urn:child> .
+                     <urn:a> <urn:kind> <urn:root> .
+                     <urn:b> <urn:kind> <urn:child> .
+                     <urn:c> <urn:kind> <urn:leaf> .
+                     <urn:d> <urn:kind> <urn:leaf> .
+                     <urn:e> <urn:kind> <urn:other> .');
+    plan := kb.sparql_explain(q);
+    IF NOT jsonb_path_exists(plan, '$.plan.** ? (@.name == "Lateral" && @.children[0].name starts with "Path(")') THEN
+        RAISE EXCEPTION 'expected the path before the triple scan, got %', plan;
+    END IF;
+    SELECT t.n INTO n FROM kb.sparql(q) AS t(n int);
+    IF n IS DISTINCT FROM 4 THEN RAISE EXCEPTION 'expected four matches, got %', n; END IF;
+    SELECT count(*) INTO n FROM kb.sparql(
+        'SELECT ?p WHERE { ?p <urn:kind> ?t . ?t <urn:parent>+ <urn:root> }') AS t(p text);
+    IF n <> 3 THEN RAISE EXCEPTION 'expected three nonempty paths, got %', n; END IF;
+END
+$test$;
+ROLLBACK;

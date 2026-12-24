@@ -19,9 +19,7 @@
 //!
 //! The layout is the store's format: changing it changes every key.
 
-use oxrdf::{
-    BlankNode, BlankNodeRef, Literal, LiteralRef, NamedNode, NamedNodeRef, Term, TermRef,
-};
+use oxrdf::{BlankNode, Literal, NamedNode, Term};
 use oxsdatatypes::{
     Boolean, Date, DateTime, DayTimeDuration, Decimal, Double, Duration, Float, GDay, GMonth,
     GMonthDay, GYear, GYearMonth, Integer, Time, YearMonthDuration,
@@ -135,7 +133,7 @@ pub fn iri_key(iri: &str) -> Key {
     hashed(TAG_IRI, &[iri.as_bytes()])
 }
 
-pub fn named_node_key(node: NamedNodeRef<'_>) -> (Key, Option<DictRow>) {
+pub fn named_node_key(node: &NamedNode) -> (Key, Option<DictRow>) {
     (
         iri_key(node.as_str()),
         Some(DictRow {
@@ -165,7 +163,7 @@ fn bnode_number(id: &str) -> Option<u128> {
     Some(value)
 }
 
-pub fn blank_node_key(node: BlankNodeRef<'_>) -> (Key, Option<DictRow>) {
+pub fn blank_node_key(node: &BlankNode) -> (Key, Option<DictRow>) {
     let id = node.as_str();
     if let Some(n) = bnode_number(id) {
         (inline(TAG_BNODE_NUM, &n.to_be_bytes()[1..]), None)
@@ -391,7 +389,7 @@ fn canonical_datatype(datatype: &str) -> &str {
     }
 }
 
-pub fn literal_key(literal: LiteralRef<'_>) -> (Key, Option<DictRow>) {
+pub fn literal_key(literal: &Literal) -> (Key, Option<DictRow>) {
     let value = literal.value();
     if let Some(language) = literal.language() {
         return lang_string_key(value, language);
@@ -409,11 +407,11 @@ pub fn literal_key(literal: LiteralRef<'_>) -> (Key, Option<DictRow>) {
     typed_key(value, datatype)
 }
 
-pub fn term_key(term: TermRef<'_>) -> (Key, Option<DictRow>) {
+pub fn term_key(term: &Term) -> (Key, Option<DictRow>) {
     match term {
-        TermRef::NamedNode(node) => named_node_key(node),
-        TermRef::BlankNode(node) => blank_node_key(node),
-        TermRef::Literal(literal) => literal_key(literal),
+        Term::NamedNode(node) => named_node_key(node),
+        Term::BlankNode(node) => blank_node_key(node),
+        Term::Literal(literal) => literal_key(literal),
     }
 }
 
@@ -501,7 +499,7 @@ pub fn inline_term(key: &Key) -> Option<Term> {
         }
         TAG_STRING_SMALL => {
             let len = usize::from(key[1]).min(SMALL);
-            Literal::new_simple_literal(std::str::from_utf8(&key[2..2 + len]).ok()?.to_owned()).into()
+            Literal::from(std::str::from_utf8(&key[2..2 + len]).ok()?.to_owned()).into()
         }
         TAG_LANG_SMALL => {
             let vlen = usize::from(key[1]);
@@ -511,7 +509,7 @@ pub fn inline_term(key: &Key) -> Option<Term> {
             }
             let value = std::str::from_utf8(&key[3..3 + vlen]).ok()?.to_owned();
             let language = std::str::from_utf8(&key[3 + vlen..3 + vlen + llen]).ok()?.to_owned();
-            Literal::new_language_tagged_literal_unchecked(value, language).into()
+            Literal::new_language_tagged_unchecked(value, language).into()
         }
         TAG_BOOLEAN | TAG_FLOAT | TAG_DOUBLE | TAG_INTEGER | TAG_DECIMAL | TAG_DATETIME
         | TAG_TIME | TAG_DATE | TAG_GYEARMONTH | TAG_GYEAR | TAG_GMONTHDAY | TAG_GDAY
@@ -527,12 +525,12 @@ pub fn hashed_term(key: &Key, value: &str, extra: &str) -> Option<Term> {
     Some(match key[0] {
         TAG_IRI => NamedNode::new_unchecked(value.to_owned()).into(),
         TAG_BNODE_HASH => BlankNode::new_unchecked(value.to_owned()).into(),
-        TAG_STRING_HASH => Literal::new_simple_literal(value.to_owned()).into(),
+        TAG_STRING_HASH => Literal::from(value.to_owned()).into(),
         TAG_LANG_HASH => {
-            Literal::new_language_tagged_literal_unchecked(value.to_owned(), extra.to_owned()).into()
+            Literal::new_language_tagged_unchecked(value.to_owned(), extra.to_owned()).into()
         }
         TAG_TYPED_HASH => {
-            Literal::new_typed_literal(value.to_owned(), NamedNode::new_unchecked(extra.to_owned()))
+            Literal::new_typed_unchecked(value.to_owned(), NamedNode::new_unchecked(extra.to_owned()))
                 .into()
         }
         _ => return None,
@@ -557,11 +555,11 @@ mod tests {
     use super::*;
 
     fn lit(value: &'static str, datatype: &'static str) -> Literal {
-        Literal::new_typed_literal(value, NamedNode::new_unchecked(datatype))
+        Literal::new_typed_unchecked(value, NamedNode::new_unchecked(datatype))
     }
 
     fn roundtrip(term: Term) -> Term {
-        let (key, row) = term_key(term.as_ref());
+        let (key, row) = term_key(&term);
         match row {
             Some(row) => hashed_term(&key, &row.value, &row.extra).unwrap(),
             None => inline_term(&key).unwrap(),
@@ -570,10 +568,10 @@ mod tests {
 
     #[test]
     fn values_are_canonical() {
-        let a = term_key(lit("01", "http://www.w3.org/2001/XMLSchema#integer").as_ref().into()).0;
-        let b = term_key(lit("1", "http://www.w3.org/2001/XMLSchema#int").as_ref().into()).0;
+        let a = literal_key(&lit("01", "http://www.w3.org/2001/XMLSchema#integer")).0;
+        let b = literal_key(&lit("1", "http://www.w3.org/2001/XMLSchema#int")).0;
         assert_eq!(a, b);
-        let c = term_key(lit("1.0", "http://www.w3.org/2001/XMLSchema#decimal").as_ref().into()).0;
+        let c = literal_key(&lit("1.0", "http://www.w3.org/2001/XMLSchema#decimal")).0;
         assert_ne!(a, c);
         assert_eq!(
             roundtrip(lit("01", "http://www.w3.org/2001/XMLSchema#int").into()),
@@ -588,10 +586,10 @@ mod tests {
             BlankNode::new_unchecked("b1").into(),
             BlankNode::new_unchecked("a-rather-long-blank-node-label").into(),
             fresh_blank_node().into(),
-            Literal::new_simple_literal("short").into(),
-            Literal::new_simple_literal("a string longer than fourteen bytes").into(),
-            Literal::new_language_tagged_literal_unchecked("chat", "fr").into(),
-            Literal::new_language_tagged_literal_unchecked("a longer text", "en-gb").into(),
+            Literal::from("short").into(),
+            Literal::from("a string longer than fourteen bytes").into(),
+            Literal::new_language_tagged_unchecked("chat", "fr").into(),
+            Literal::new_language_tagged_unchecked("a longer text", "en-gb").into(),
             lit("true", "http://www.w3.org/2001/XMLSchema#boolean").into(),
             lit("1.5", "http://www.w3.org/2001/XMLSchema#float").into(),
             lit("-2.5E10", "http://www.w3.org/2001/XMLSchema#double").into(),
@@ -611,8 +609,8 @@ mod tests {
             lit("x", "http://example.com/datatype").into(),
         ] {
             let back = roundtrip(term.clone());
-            let (k1, _) = term_key(term.as_ref());
-            let (k2, _) = term_key(back.as_ref());
+            let (k1, _) = term_key(&term);
+            let (k2, _) = term_key(&back);
             assert_eq!(k1, k2, "{term} came back as {back}");
         }
     }
@@ -624,9 +622,9 @@ mod tests {
             lit("4.2", "http://www.w3.org/2001/XMLSchema#decimal"),
             lit("2026-10-19T05:28:00Z", "http://www.w3.org/2001/XMLSchema#dateTime"),
             lit("P1Y2M3DT4H5M6S", "http://www.w3.org/2001/XMLSchema#duration"),
-            Literal::new_simple_literal("abc"),
+            Literal::from("abc"),
         ] {
-            let (key, _) = literal_key(term.as_ref());
+            let (key, _) = literal_key(&term);
             let expr = ExpressionTerm::from(Term::from(term.clone()));
             assert_eq!(expression_term_key(&expr), Some(key), "{term}");
             assert!(inline_expression_term(&key).is_some());
@@ -638,8 +636,8 @@ mod tests {
         // above 2^119 / 10^18, within oxigraph's i128
         let a = lit("123456789012345678901.5", "http://www.w3.org/2001/XMLSchema#decimal");
         let b = lit("0123456789012345678901.50", "http://www.w3.org/2001/XMLSchema#decimal");
-        let (ka, ra) = literal_key(a.as_ref());
-        let (kb, _) = literal_key(b.as_ref());
+        let (ka, ra) = literal_key(&a);
+        let (kb, _) = literal_key(&b);
         assert_eq!(ka, kb);
         assert_eq!(ka[0], TAG_TYPED_HASH);
         assert_eq!(ra.unwrap().value, "123456789012345678901.5");

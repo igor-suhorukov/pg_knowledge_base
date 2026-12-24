@@ -4,16 +4,17 @@
 //! as one RDF dataset -- spareval's QueryableDataset, the boundary oxigraph
 //! offers for a store of one's own.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::hash::Hasher;
 use std::iter::{empty, once};
 use std::rc::Rc;
 
-use oxrdf::Term;
+use oxrdf::{GraphName, NamedNode, Term};
 use oxsdatatypes::Boolean;
 use rustc_hash::{FxHashMap, FxHashSet};
 use siphasher::sip128::{Hasher128, SipHasher13};
-use std::hash::Hasher;
-use spareval::{ExpressionTerm, InternalQuad, InternalTriple, PredicateStatistics, QueryableDataset};
+use spareval::{ExpressionTerm, InternalQuad, InternalTriple, QueryableDataset};
+use sparopt::Precision;
 
 use crate::error::{EResult, EngineError};
 use crate::host::{Graphs, Host};
@@ -26,9 +27,27 @@ pub struct DatasetInner {
     pub host: Host,
     /// R2RML's virtual graphs, when the query reads them
     pub virt: Option<Rc<VirtualGraphs>>,
-    /// The estimates spareval's DatasetStatistics does not keep for a query:
-    /// the named graphs, the distinct predicates by graph
-    estimates: RefCell<(Option<u64>, FxHashMap<Option<Key>, u64>)>,
+    estimates: RefCell<Estimates>,
+    estimate_error: OnceCell<EngineError>,
+}
+
+// Join enumeration asks about the same pattern many times. Cache even
+// unavailable estimates so each scan or SQL planning pass runs only once.
+type Pattern = (Option<Term>, Option<NamedNode>, Option<Term>, Option<GraphName>);
+
+#[derive(Default)]
+struct Estimates {
+    patterns: FxHashMap<Pattern, Precision<u64>>,
+    predicates: FxHashMap<(Option<NamedNode>, Option<GraphName>), Option<PredicateCounts>>,
+    distinct_predicates: FxHashMap<Option<GraphName>, Precision<u64>>,
+    named_graphs: Option<Precision<u64>>,
+}
+
+#[derive(Clone, Copy)]
+struct PredicateCounts {
+    triples: u64,
+    subjects: u64,
+    objects: u64,
 }
 
 #[derive(Clone)]
@@ -40,7 +59,28 @@ impl KbDataset {
             host,
             virt,
             estimates: RefCell::default(),
+            estimate_error: OnceCell::new(),
         }))
+    }
+
+    // QueryableDataset cannot return errors from statistics callbacks.
+    // Keep the first failure separate from an unavailable estimate.
+    fn record_estimate<T>(&self, result: EResult<Option<T>>) -> Option<T> {
+        match result {
+            Ok(value) => value,
+            Err(e) => {
+                let _ = self.0.estimate_error.set(e);
+                None
+            }
+        }
+    }
+
+    pub fn finish_planning(&self) -> EResult<()> {
+        self.0.estimates.take();
+        match self.0.estimate_error.get() {
+            Some(e) => Err(e.clone()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -276,26 +316,93 @@ impl QueryableDataset<'static> for KbDataset {
         })
     }
 
-    // The optimizer's estimates (stats.rs): the store's, and the mappings'
-    // by the plans of their SQL; None when kb.statistics is off or a pattern
-    // has too many units to plan
+    fn quad_count(
+        &self,
+        subject: Option<&Term>,
+        predicate: Option<&NamedNode>,
+        object: Option<&Term>,
+        graph_name: Option<&GraphName>,
+    ) -> Precision<u64> {
+        if subject.is_none() && object.is_none() {
+            return inexact(self.predicate_counts(predicate, graph_name).map(|c| c.triples));
+        }
+        if !stats::enabled() {
+            return Precision::Absent;
+        }
+        if matches!(subject, Some(Term::Literal(_))) {
+            return Precision::Exact(0);
+        }
+        let pattern = (subject.cloned(), predicate.cloned(), object.cloned(), graph_name.cloned());
+        let mut estimates = self.0.estimates.borrow_mut();
+        *estimates.patterns.entry(pattern).or_insert_with(|| {
+            let subject = subject.cloned().map(Tk::from_term);
+            let predicate = predicate.map(|p| Tk::from_term(p.clone().into()));
+            let object = object.cloned().map(Tk::from_term);
+            let graph = graph_name.map(graph_term);
+            inexact(self.record_estimate(self.estimate_quads(
+                subject.as_ref(),
+                predicate.as_ref(),
+                object.as_ref(),
+                graph.as_ref().map(Option::as_ref),
+            )))
+        })
+    }
 
-    fn internal_quad_count_estimate(
+    fn distinct_subject_count(&self, predicate: Option<&NamedNode>, graph_name: Option<&GraphName>) -> Precision<u64> {
+        inexact(self.predicate_counts(predicate, graph_name).map(|c| c.subjects))
+    }
+
+    fn distinct_object_count(&self, predicate: Option<&NamedNode>, graph_name: Option<&GraphName>) -> Precision<u64> {
+        inexact(self.predicate_counts(predicate, graph_name).map(|c| c.objects))
+    }
+
+    fn distinct_predicate_count(&self, graph_name: Option<&GraphName>) -> Precision<u64> {
+        if !stats::enabled() {
+            return Precision::Absent;
+        }
+        let inner = &self.0;
+        let mut estimates = inner.estimates.borrow_mut();
+        *estimates.distinct_predicates.entry(graph_name.cloned()).or_insert_with(|| {
+            let graph = graph_name.map(graph_term);
+            let graphs = graphs_of(graph.as_ref().map(Option::as_ref));
+            let native = stats::store_predicates(&inner.host, graphs);
+            let virt = inner.virt.as_ref().map_or(0, |v| v.set().predicate_count());
+            inexact(self.record_estimate(native.map(|n| Some(n.saturating_add(virt)))))
+        })
+    }
+
+    fn named_graph_count(&self) -> Precision<u64> {
+        if !stats::enabled() {
+            return Precision::Absent;
+        }
+        let mut estimates = self.0.estimates.borrow_mut();
+        *estimates.named_graphs.get_or_insert_with(|| inexact(self.record_estimate(self.estimate_graphs())))
+    }
+}
+
+// None at the outer level means any named graph. Only an explicit
+// GraphName::DefaultGraph maps to the store's default graph.
+fn graph_term(graph: &GraphName) -> Option<Tk> {
+    match graph {
+        GraphName::DefaultGraph => None,
+        GraphName::NamedNode(n) => Some(Tk::from_term(n.clone().into())),
+        GraphName::BlankNode(b) => Some(Tk::from_term(b.clone().into())),
+    }
+}
+
+// Planner estimates and sums across possibly overlapping sources are hints.
+fn inexact(count: Option<u64>) -> Precision<u64> {
+    count.map_or(Precision::Absent, Precision::Inexact)
+}
+
+impl KbDataset {
+    fn estimate_quads(
         &self,
         subject: Option<&Tk>,
         predicate: Option<&Tk>,
         object: Option<&Tk>,
         graph_name: Option<Option<&Tk>>,
     ) -> EResult<Option<u64>> {
-        if !stats::enabled() {
-            return Ok(None);
-        }
-        if subject.is_some_and(|s| !key::is_resource(&s.key))
-            || predicate.is_some_and(|p| !key::is_iri(&p.key))
-            || graph_name.flatten().is_some_and(|g| !key::is_resource(&g.key))
-        {
-            return Ok(Some(0));
-        }
         let inner = &self.0;
         let native = stats::store_quads(
             &inner.host,
@@ -314,16 +421,29 @@ impl QueryableDataset<'static> for KbDataset {
         Ok(Some(native.saturating_add(virt.round() as u64)))
     }
 
-    fn internal_predicate_statistics(
-        &self,
-        predicate: &Tk,
-        graph_name: Option<Option<&Tk>>,
-    ) -> EResult<Option<PredicateStatistics>> {
-        if !stats::enabled() || !key::is_iri(&predicate.key) {
-            return Ok(None);
+    // One scan gives the predicate's total and both distinct counts,
+    // including for a variable predicate (None).
+    fn predicate_counts(&self, predicate: Option<&NamedNode>, graph_name: Option<&GraphName>) -> Option<PredicateCounts> {
+        if !stats::enabled() {
+            return None;
         }
+        let key = (predicate.cloned(), graph_name.cloned());
+        let mut estimates = self.0.estimates.borrow_mut();
+        *estimates.predicates.entry(key).or_insert_with(|| {
+            let predicate = predicate.map(|p| Tk::from_term(p.clone().into()));
+            let graph = graph_name.map(graph_term);
+            self.record_estimate(self.estimate_predicate(predicate.as_ref(), graph.as_ref().map(Option::as_ref)))
+        })
+    }
+
+    fn estimate_predicate(
+        &self,
+        predicate: Option<&Tk>,
+        graph_name: Option<Option<&Tk>>,
+    ) -> EResult<Option<PredicateCounts>> {
         let inner = &self.0;
-        let (triples, subjects, objects) = stats::store_predicate(&inner.host, &predicate.key, graphs_of(graph_name))?;
+        let (triples, subjects, objects) =
+            stats::store_predicate(&inner.host, predicate.map(|p| &p.key), graphs_of(graph_name))?;
         let (vt, vs, vo) = match &inner.virt {
             None => (0.0, 0.0, 0.0),
             Some(v) => match v.set().estimate_predicate(&inner.host, predicate, graph_name)? {
@@ -331,49 +451,19 @@ impl QueryableDataset<'static> for KbDataset {
                 None => return Ok(None),
             },
         };
-        Ok(Some(PredicateStatistics {
+        Ok(Some(PredicateCounts {
             triples: triples.saturating_add(vt.round() as u64),
-            distinct_subjects: subjects.saturating_add(vs.round() as u64),
-            distinct_objects: objects.saturating_add(vo.round() as u64),
+            subjects: subjects.saturating_add(vs.round() as u64),
+            objects: objects.saturating_add(vo.round() as u64),
         }))
     }
 
-    fn internal_distinct_predicate_count_estimate(&self, graph_name: Option<Option<&Tk>>) -> EResult<Option<u64>> {
-        if !stats::enabled() {
-            return Ok(None);
-        }
+    fn estimate_graphs(&self) -> EResult<Option<u64>> {
         let inner = &self.0;
-        let at = match graph_name {
-            Some(g) => Some(g.map_or(DEFAULT_GRAPH, |g| g.key)),
-            None => None,
-        };
-        if let Some(n) = inner.estimates.borrow().1.get(&at) {
-            return Ok(Some(*n));
-        }
-        let n = stats::store_predicates(&inner.host, graphs_of(graph_name))?
-            .saturating_add(inner.virt.as_ref().map_or(0, |v| v.set().predicate_count()));
-        inner.estimates.borrow_mut().1.insert(at, n);
-        Ok(Some(n))
-    }
-
-    fn internal_named_graph_count_estimate(&self) -> EResult<Option<u64>> {
-        if !stats::enabled() {
-            return Ok(None);
-        }
-        let inner = &self.0;
-        if let Some(n) = inner.estimates.borrow().0 {
-            return Ok(Some(n));
-        }
         let virt = match &inner.virt {
             None => 0.0,
             Some(v) => v.set().estimate_graphs(&inner.host)?,
         };
-        let n = stats::store_graphs(&inner.host)?.saturating_add(virt.round() as u64);
-        inner.estimates.borrow_mut().0 = Some(n);
-        Ok(Some(n))
-    }
-
-    fn internal_lookup_cost_estimate(&self) -> EResult<Option<f64>> {
-        Ok((stats::enabled() && self.0.virt.is_some()).then_some(stats::LOOKUP_ROWS))
+        Ok(Some(stats::store_graphs(&inner.host)?.saturating_add(virt.round() as u64)))
     }
 }

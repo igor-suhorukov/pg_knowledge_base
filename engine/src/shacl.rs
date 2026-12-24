@@ -195,7 +195,7 @@ fn branches(
             }
         };
         if !targets.is_empty() {
-            let source = Literal::new_simple_literal(shape.to_string());
+            let source = Literal::from(shape.to_string());
             let constraint = sh(&format!("{component}ConstraintComponent"));
             let bind_path = path
                 .as_ref()

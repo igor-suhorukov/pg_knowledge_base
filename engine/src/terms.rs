@@ -30,7 +30,7 @@ impl Tk {
 
     /// A term's key, the term kept beside it when the key is a hash.
     pub fn from_term(term: Term) -> Self {
-        let (key, row) = key::term_key(term.as_ref());
+        let (key, row) = key::term_key(&term);
         Self {
             key,
             term: row.map(|_| Rc::new(term)),

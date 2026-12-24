@@ -476,12 +476,12 @@ fn query_results_content_negotiation(accept: &str) -> EResult<QueryResultsFormat
     )
 }
 
-fn content_negotiation<F: Copy + Eq>(
+fn content_negotiation<F: Copy + Eq, M: AsRef<str>>(
     header: &str,
     parse: impl Fn(&str) -> Option<F>,
     default: F,
     supported: &[F],
-    media_type: impl Fn(F) -> &'static str,
+    media_type: impl Fn(F) -> M,
     example: &str,
 ) -> EResult<F> {
     if header.is_empty() {
@@ -526,6 +526,7 @@ fn content_negotiation<F: Copy + Eq>(
         }
         for (candidate, candidate_score) in &mut candidates {
             let candidate_media_type = media_type(*candidate);
+            let candidate_media_type = candidate_media_type.as_ref();
             let candidate_base = candidate_media_type.split_once('/').map_or("", |s| s.0);
             if format == Some(*candidate)
                 || (possible_sub == "*" && (possible_base == "*" || possible_base == candidate_base))
@@ -748,7 +749,7 @@ fn load_body(
                 g => g,
             },
         };
-        writer.insert(quad.as_ref())?;
+        writer.insert(&quad)?;
     }
     writer.flush()
 }
@@ -774,7 +775,7 @@ impl KbHttp {
                     request.union_default_graph,
                     &endpoint,
                 )?;
-                host.respond(200, format.media_type(), "")?;
+                host.respond(200, &format.media_type(), "")?;
                 host.write(&body)
             }
             Operation::Query { query, options } => {
@@ -787,8 +788,8 @@ impl KbHttp {
                             q.write(format.media_type())
                         }),
                     _ => rdf_content_negotiation(&request.accept).and_then(|format| {
-                        host.respond(200, format.media_type(), "")?;
-                        q.write(format.media_type())
+                        host.respond(200, &format.media_type(), "")?;
+                        q.write(&format.media_type())
                     }),
                 };
                 self.trace = Some(q.trace());
@@ -815,7 +816,7 @@ impl KbHttp {
                 match target {
                     Some(target) => {
                         assert_graph_exists(&host, target)?;
-                        host.respond(200, format.media_type(), "")?;
+                        host.respond(200, &format.media_type(), "")?;
                         let graph = match target {
                             Target::Default => load::DumpGraph::Default,
                             Target::Named(g) => load::DumpGraph::Named(g.clone()),
@@ -828,7 +829,7 @@ impl KbHttp {
                                 "It is not possible to serialize the full RDF dataset using {format} that does not support named graphs"
                             )));
                         }
-                        host.respond(200, format.media_type(), "")?;
+                        host.respond(200, &format.media_type(), "")?;
                         load::dump(host, format, &load::DumpGraph::All, request.with_mappings)
                     }
                 }
@@ -849,7 +850,7 @@ impl KbHttp {
                                 false
                             } else {
                                 let mut w = StoreWriter::new(host, 16);
-                                w.insert_graph(g.as_ref().into());
+                                w.insert_graph(g);
                                 w.flush()?;
                                 true
                             }
@@ -890,7 +891,7 @@ impl KbHttp {
                     let new = !graph_exists(&host, target)?;
                     if let (true, Target::Named(g)) = (new, target) {
                         let mut w = StoreWriter::new(host, 16);
-                        w.insert_graph(g.as_ref().into());
+                        w.insert_graph(g);
                         w.flush()?;
                     }
                     load_body(host, request, *format, Some(&target_graph(target)), self.lenient)?;
@@ -908,7 +909,7 @@ impl KbHttp {
                             &format!("store/{:x}", rand::random::<u128>()),
                         )?;
                         let mut w = StoreWriter::new(host, 16);
-                        w.insert_graph(graph.as_ref().into());
+                        w.insert_graph(&graph);
                         w.flush()?;
                         load_body(
                             host,

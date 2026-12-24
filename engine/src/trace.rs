@@ -150,14 +150,14 @@ fn parse_node(parser: &mut SliceJsonParser<'_>) -> Option<Node> {
         children: Vec::new(),
     };
     loop {
-        match parser.parse_next().ok()? {
+        match parser.next()?.ok()? {
             JsonEvent::EndObject => return Some(node),
-            JsonEvent::ObjectKey(k) => match (k.as_ref(), parser.parse_next().ok()?) {
+            JsonEvent::ObjectKey(k) => match (k.as_ref(), parser.next()?.ok()?) {
                 ("name", JsonEvent::String(s)) => node.name = s.into_owned(),
                 ("number of results", JsonEvent::Number(n)) => node.results = Some(n.into_owned()),
                 ("duration in seconds", JsonEvent::Number(n)) => node.seconds = n.parse().ok(),
                 ("children", JsonEvent::StartArray) => loop {
-                    match parser.parse_next().ok()? {
+                    match parser.next()?.ok()? {
                         JsonEvent::EndArray => break,
                         JsonEvent::StartObject => node.children.push(parse_node(parser)?),
                         _ => return None,
@@ -177,15 +177,15 @@ fn parse_node(parser: &mut SliceJsonParser<'_>) -> Option<Node> {
 /// counted; and the plan's nodes.  None when the JSON is not one.
 pub fn plan_text(json: &[u8], max: usize, raw: bool) -> Option<(String, i32)> {
     let mut parser = SliceJsonParser::new(json);
-    if !matches!(parser.parse_next().ok()?, JsonEvent::StartObject) {
+    if !matches!(parser.next()?.ok()?, JsonEvent::StartObject) {
         return None;
     }
     let mut plan = None;
     loop {
-        match parser.parse_next().ok()? {
-            JsonEvent::EndObject | JsonEvent::Eof => break,
+        match parser.next()?.ok()? {
+            JsonEvent::EndObject => break,
             JsonEvent::ObjectKey(k) => {
-                let value = parser.parse_next().ok()?;
+                let value = parser.next()?.ok()?;
                 if k == "plan" {
                     if !matches!(value, JsonEvent::StartObject) {
                         return None;

@@ -60,6 +60,8 @@ OXIGRAPH_SKIPS = {
         "oxigraph: CSVResultFormatTest not run",
     "http://www.w3.org/2009/sparql/docs/tests/data-sparql11/csv-tsv-res/manifest#csv03":
         "oxigraph: CSVResultFormatTest not run",
+    "http://www.w3.org/2009/sparql/docs/tests/data-sparql11/csv-tsv-res/manifest#csv04":
+        "oxigraph: CSVResultFormatTest not run",
 }
 
 # where the store answers otherwise than oxigraph's in-memory dataset, by

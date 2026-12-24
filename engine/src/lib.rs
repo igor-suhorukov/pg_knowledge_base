@@ -493,7 +493,7 @@ unsafe extern "C" fn kb_term_parse(
             let parsed: Term = text.trim().parse().map_err(|e| {
                 EngineError::syntax(format!("\"{text}\" is not a term in N-Triples' syntax: {e}"))
             })?;
-            let (k, row) = key::term_key(parsed.as_ref());
+            let (k, row) = key::term_key(&parsed);
             (*key).b = k;
             *hashed = row.is_some();
             PARSED.with(|p| {

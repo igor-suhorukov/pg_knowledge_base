@@ -87,7 +87,7 @@ fn store_quads<E: Into<EngineError>>(
     let mut n: u64 = 0;
     for quad in quads {
         let quad = renamer.quad(quad.map_err(Into::into)?);
-        writer.insert(quad.as_ref())?;
+        writer.insert(&quad)?;
         n += 1;
         if n % 16384 == 0 {
             host.check_interrupts()?;

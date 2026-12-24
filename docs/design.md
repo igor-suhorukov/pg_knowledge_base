@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| PostgreSQL 19 | 19.0, unmodified: the official image `postgres:19.0-trixie`, PGDG's packages `19.0-2.pgdg13+1` on Debian trixie, without assertions; the measurements of §6 were made before, on `REL_19_STABLE` at `0f433a6b357` (19beta3) built with assertions |
-| oxigraph | [`igor-suhorukov/oxigraph`](https://github.com/igor-suhorukov/oxigraph) at `f0a06d83d90` (2026-10-19, `0.6.0-dev`; branch `sparql-optimizer-statistics`: oxigraph's `main` at `3e53f53f`, then a cost-based join reordering on dataset statistics): spargebra, sparopt, spareval, sparesults, oxrdf, oxrdfio, oxsdatatypes, git dependencies of `engine/Cargo.toml` that cargo fetches; for the bench, its CLI and server with RocksDB, built from cargo's checkout of the same commit |
+| PostgreSQL 19 | The official `postgres:19.0-trixie` image uses PGDG's `19.0-2.pgdg13+1` packages without assertions. The October measurements in §6 used `REL_19_STABLE` at `0f433a6b357` (19beta3) built with assertions. |
+| oxigraph | [`oxigraph/oxigraph` at `9f49c798908`](https://github.com/oxigraph/oxigraph/commit/9f49c7989088bebb67ed9e2bc6c1a819cd591401) (2026-12-23, `0.6.0-dev`). Cargo fetches spargebra, sparopt, spareval, sparesults, oxrdf, oxrdfio and oxsdatatypes at that revision. The benchmark builds the CLI and server with RocksDB from the same checkout. |
 | Ontop | [`ontop/ontop`](https://github.com/ontop/ontop) at `964dbb7` (2026-10-15): the W3C RDB2RDF test cases it carries (`test/rdb2rdf-compliance`), fetched by `test/run.sh` |
-| W3C rdf-tests | `d5d930b`, the commit oxigraph's testsuite pins: the SPARQL 1.1 query and update test cases |
+| W3C rdf-tests | `202a74e`, the SPARQL test revision pinned by upstream Oxigraph |
 | pg_opentelemetry_probe | `github/pg_opentelemetry_probe` at `38a52ca` (2026-10-16): its extension API (`include/pg_otel_probe_api.h`, copied), and the probe and its agent built from a `git archive` of that commit for the `otel` leg |
 | Rust | 1.99 (`rust:1.99-trixie`) |
 
@@ -19,8 +19,8 @@
 - **R2RML mappings are virtual graphs.** `kb.add_mapping(name, turtle)` checks a mapping against its tables and stores it; from then on every SPARQL query reads the store and the mapped tables as one dataset. A triple pattern becomes SQL over a mapping's logical table with the pattern's bound terms as conditions -- a bound IRI inverted through its template, a literal cast to its column's type -- run through SPI as the querying role, with that role's privileges and row-level security, read only. `kb.direct_mapping()` writes the W3C Direct Mapping of tables as an R2RML mapping (§4).
 - **A SPARQL 1.1 endpoint with vexec_flight's architecture.** An acceptor background worker listens on `kb.endpoint_port` and starts a session worker for each connection, which takes the socket and owns it as a backend does: HTTP/1.1 with keep-alive, TLS of its own, logins by `pg_hba.conf` and the role's password through HTTP's basic authentication, each request a transaction. The paths, parameters, content negotiation and statuses are oxigraph's server's, its protocol code ported into the engine: the SPARQL 1.1 protocol, the graph store protocol, the service description -- each below a database's name: `/<database>/query`, `/<database>/update`, `/<database>/sparql`, `/<database>/store` (§5).
 - **Traces, through pg_otel_probe.** With the probe preloaded beside the module, the probe's span of a statement that runs SPARQL carries it -- the operation, the text with its literals replaced, the plan with each node's results and time, the rows, the engine's time and memory, the store's scans and writes, R2RML's SQL -- through the probe's API for other extensions; the endpoint's requests become statements the probe traces, children of their callers' spans (§2.8).
-- **Conformance.** The W3C SPARQL 1.1 query and update test cases: 990 pass, 11 differ as oxigraph's own store differs from them (§3.1), 6 are skipped as oxigraph's testsuite skips them. The W3C RDB2RDF test cases of R2RML and the Direct Mapping: 95 of 95 (§7).
-- **A table access method for the store is not worth building now** (§3.5). The store's bytes are in its indexes, which a table access method does not change; heap gives MVCC, WAL, replication and VACUUM that a table AM would have to rebuild; and at 3.6 million triples the store's reads were as fast as oxigraph's server's, its lookups and scans faster (§6). The gaps are density -- 473 bytes a quad against RocksDB's 95, 392 after a bulk load -- which prefix-compressed keys in an index AM, or narrower keys, close more cheaply, and loads, which the bulk mode narrows (§2.6).
+- **Conformance.** The W3C SPARQL suite has 990 passes, 11 expected differences (literal canonicalization and `BNODE(str)`) and 7 skips. All 95 W3C RDB2RDF tests of R2RML and the Direct Mapping pass (§7).
+- **Storage density.** Btree indexes account for most of the space (§3.5). PostgreSQL's heap provides MVCC, WAL, replication and VACUUM. The December benchmark (§6) measured 473 bytes per quad, or 392 after a bulk load, against 150 bytes per triple in optimized RocksDB. Narrower keys or prefix compression could reduce index size.
 - **Every build and every test runs in Docker containers** (§7).
 
 ## 1. Decisions and rules
@@ -107,7 +107,35 @@ A query is parsed, optimized and evaluated as oxigraph's store does it (`engine/
 
 A value the type does not take is an error that names the column: an IRI or `"abc"` in an `int` column.
 
-**Estimates.** sparopt orders a query's joins, and chooses a nested loop or a hash join, by the quads it expects of each pattern, which spareval asks the dataset for (`QueryableDataset`'s `internal_quad_count_estimate`, `internal_predicate_statistics`, `internal_distinct_predicate_count_estimate`, `internal_named_graph_count_estimate`; `engine/src/stats.rs`, `engine/src/dataset.rs`). The store's quads of a pattern are counted on its index, up to 10,000, past them estimated by PostgreSQL's planner over `kb.quads`; the mappings' are what the plans of the units' queries expect -- planned for the pattern's bound terms through `sql_estimate()`, never run (`src/sql.c`): a predicate's distinct subjects and objects too, by a `SELECT DISTINCT` of their columns, and the named graphs by their constants and the most any graph map's column gives. sparopt prices a lookup of a bound term as one row, an index seek; a query that reads the mappings looks them up by queries planned and run, some 0.7 ms, what a scan reads of some 256 rows, and the dataset gives sparopt that cost (`internal_lookup_cost_estimate`, `LOOKUP_ROWS`), so that a join reads a pattern whole rather than look up a larger share of its rows than pays. A SERVICE of §4.4 sparopt estimates by its inner pattern, without the restrictions of the FILTERs its SQL applies: the rewrite caps it, a Slice of the fewest rows PostgreSQL expects of one of the core's patterns with its restrictions. A pattern of more than 256 units -- a variable predicate -- gets no estimate of the mappings', and sparopt its heuristics. `kb.statistics = off` leaves sparopt to the query's shape.
+**Join estimates.** sparopt chooses join order and join algorithms using
+five `QueryableDataset` methods in `engine/src/dataset.rs`. They supply
+`quad_count`, `distinct_subject_count`, `distinct_object_count`,
+`distinct_predicate_count` and `named_graph_count`. spareval applies the
+query's graph restrictions. The dataset caches counts for one planning
+pass, including unavailable counts. One scan supplies a predicate's total
+and both distinct counts. A variable predicate covers all predicates in
+the requested graphs.
+
+The store counts up to 10,000 index entries before consulting PostgreSQL's
+planner (`engine/src/stats.rs`). For mappings, `sql_estimate()` plans the
+SQL for the bound terms and the corresponding `SELECT DISTINCT` queries
+without executing them. The sums can include overlapping sources, so the
+engine reports them as `Precision::Inexact`. Above 256 mapping units per
+pattern it reports `Precision::Absent`, leaving the estimate to sparopt.
+`kb.statistics = off` disables the dataset estimates and both planning
+adjustments below.
+
+- For a SERVICE produced by SQL pushdown (§4.4), sparopt uses heuristics
+  for the inner pattern. The rewrite uses a Slice to cap that estimate
+  at the smallest row count PostgreSQL predicts for a core pattern with
+  its restrictions. The handler executes the original SQL plan.
+- For a simple join in the stored default graph between a single triple
+  pattern and a `p*` or `p+` path with one fixed IRI endpoint, sparopt
+  uses a fixed path estimate. If the estimated number of `p` edges plus
+  one is smaller than the triple scan, `plan_path_join()` puts the path
+  first in a LATERAL join. Each reachable node then drives an index lookup.
+  The estimate only affects join order. Mappings, explicit datasets and
+  union default graphs bypass this adjustment.
 
 **The dataset.** The default graph is the store's default graph, as in oxigraph's store; with `kb.union_default_graph = on` it is the union of every graph, the default graph's too (oxigraph's `union_default_graph`). `FROM` and `FROM NAMED`, or the functions' graph arrays, replace it. R2RML's graphs are read beside the store's unless `kb.with_mappings = off` (§4.3). A query's `BASE` or the function's `base_iri` resolves its relative IRIs.
 
@@ -355,9 +383,53 @@ An error's status is the engine's for its own errors (400 for a syntax error, 40
 
 ## 6. Measurements
 
-`test/run.sh bench` (`test/bench/`): a dataset in the shape of the Berlin SPARQL Benchmark's e-commerce data -- products, their types in a hierarchy, features, producers, offers, vendors, reviews, reviewers -- made from a seed, loaded into the store by `kb.load_file()` and into oxigraph's own store by its CLI's bulk loader (RocksDB, the same commit), then 14 queries through oxigraph's server (`serve-read-only`), through the store's endpoint, and through SQL (`kb.sparql_text()`), the same client on kept-alive connections; each answer compared across the three, so that no time is of a wrong answer.
+The default `test/run.sh bench` workload generates a seeded e-commerce
+dataset with a product hierarchy, features, producers, offers, vendors,
+reviews and reviewers. It loads the same triples through `kb.load_file()`
+and the Oxigraph CLI built from the engine's upstream revision. Since the
+upstream switch, the benchmark times `oxigraph optimize` separately after
+the load. This compacts RocksDB and records its SPARQL statistics before
+`serve-read-only` starts. PostgreSQL runs `VACUUM (ANALYZE)` after loading.
 
-One run on the build machine (32 CPUs, otherwise idle: load average 0.5), 2026-10-19: 50,000 products, 3,577,116 triples, 475 MB of N-Triples; the median of 5 runs after a warm-up (`~/.cache/pg_accel/pg_knowledge_base/runs/20261019T075837-bench`), the engine and oxigraph's CLI built from oxigraph's `1bf3a924c9f`, before the move to `f0a06d83d90` and its join reordering (§9). The server, the one of that time: `REL_19_STABLE` at `0f433a6b357`, built with assertions. It has `shared_buffers = 4GB`, which holds the whole store; oxigraph's has its defaults, which its CLI does not change: RocksDB's 32 MB block cache, over blocks of 4 kB compressed by LZ4.
+The client compares full answers from the Oxigraph server, the PostgreSQL
+endpoint and `kb.sparql_text()` outside the timed interval. It uses persistent
+connections for 14 queries and a fresh connection for `ASK {}`.
+
+### Moving to upstream Oxigraph
+
+On 2026-12-24 the PostgreSQL engine ran the same 5,000-product workload
+(360,031 triples) with both revisions. All 15 cases agreed with the
+corresponding Oxigraph server. The table shows selected SQL medians in
+milliseconds over five runs after a warm-up. These timings include planning
+and vary between runs.
+
+| Query | Fork `31cbce3f133` | Upstream `9f49c798908` with §2.4 |
+|---|---:|---:|
+| lookup | 0.09 | 0.09 |
+| star | 1.57 | 0.80 |
+| offers | 2.05 | 1.56 |
+| recent | 2.06 | 2.36 |
+| path | 1.12 | 0.68 |
+| group-offers | 52.40 | 49.67 |
+| group-reviews | 4.55 | 4.24 |
+| predicates | 59.12 | 60.67 |
+
+Before the path adjustment in §2.4, the upstream plan read 37,456
+`rdf:type` triples and tested the path for each, taking 56.77 ms. Starting
+from the fixed class found 26 types to look up. The regression in
+`test/regress/sql/sparql.sql` checks that order and the answers for
+both `*` and `+`.
+
+The 50,000-product run (`runs/20261224T190202-bench`) also matched all 15
+answers across the three interfaces. The [README](../README.md#a-table-access-method)
+summarizes that run. Its RocksDB measurements include the effect of
+compaction and persisted statistics. Earlier runs used the store directly
+after loading, so the standalone server's numbers reflect different
+preparation as well as different revisions.
+
+### Earlier measurements
+
+One run on the build machine (32 CPUs, otherwise idle: load average 0.5), 2026-10-19: 50,000 products, 3,577,116 triples, 475 MB of N-Triples; the median of 5 runs after a warm-up (`~/.cache/pg_accel/pg_knowledge_base/runs/20261019T075837-bench`), the engine and oxigraph's CLI built from oxigraph's `1bf3a924c9f`, before the move to the optimizer fork at `f0a06d83d90`. The server, the one of that time: `REL_19_STABLE` at `0f433a6b357`, built with assertions. It has `shared_buffers = 4GB`, which holds the whole store; oxigraph's has its defaults, which its CLI does not change: RocksDB's 32 MB block cache, over blocks of 4 kB compressed by LZ4.
 
 | | pg_knowledge_base | oxigraph (RocksDB) |
 |---|---:|---:|
@@ -391,7 +463,7 @@ One run on the build machine (32 CPUs, otherwise idle: load average 0.5), 2026-1
 
 An earlier run at 5,000 products (360,031 triples, `runs/20261019T071517-bench`), while other work ran on the machine, gave the same sizes a quad (475 and 101) and times of the same order.
 
-On the released PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1), with oxigraph
+On the released PostgreSQL 19.0 (Debian 19.0-2.pgdg13+1), with the Oxigraph fork at
 `31cbce3f133` and full result comparisons, the same 3,577,116-triple
 catalog took 42.5 s to load, or 14.1 s in bulk, on 2026-12-03. Storage
 was 473 and 392 B/quad respectively. Median SQL times across five runs
@@ -410,15 +482,15 @@ medians were 2.98 and 8.07 ms.
 
 `test/run.sh` drives every leg in a container of the compose project `docker/compose.yml`; results go to `~/.cache/pg_accel/pg_knowledge_base/runs/<time>-<leg>`.
 
-| Leg | | Result, 2026-10-23 |
+| Leg | | Result, 2026-12-24 |
 |---|---|---|
 | `images` | `pg_knowledge_base/engine-builder:rust1.99` (Rust on trixie, clang for RocksDB's bindings) and `pg_knowledge_base/dev:19.0-trixie` (the official `postgres:19.0-trixie`, with PGDG's `postgresql-server-dev-19` of the server's version, OpenSSL, GSSAPI's headers, Python's clients: requests, rdflib, SPARQLWrapper, psycopg, pyarrow; postgres with the host user's uid); the legs build them when they are not there | |
 | `fetch`, `engine` | cargo's fetch, in the builder's container with the network: the crates, and oxigraph's repository at the commit with its submodules (625 MB in cargo's cache, once), `engine/Cargo.lock` taken into the tree when cargo resolves it again; then the engine library built offline from the lockfile as it is (`--locked`) into `~/.cache/pg_accel/pg_knowledge_base/engine/lib`. `engine`, `enginetest` and `oxigraph` fetch first when the cache lacks what the manifest and the lockfile name | passes, no warnings |
-| `enginetest` | the engine's unit tests: keys, templates, traces' texts and plans | 8 of 8 |
+| `enginetest` | Rust unit tests for keys, mappings, SQL pushdown and traces | 14 of 14 |
 | `checks` | the ABI's two declarations agree (`checks/abi.py`), and no file of the tree has Cyrillic text | passes |
-| `suite` | the regression suite, `test/regress`: store, sparql, update, r2rml, security, bulk, replication -- the server with `wal_level = logical` --; then `test/nopreload`, the server restarted without the module preloaded | 7 of 7, then 1 of 1 |
+| `suite` | PostgreSQL regression tests in `test/regress`, followed by `test/nopreload` on a server restarted without preloading the extension | 10 of 10, then 1 of 1 |
 | `r2rml` | the W3C RDB2RDF test cases, Ontop's copy at its pinned commit fetched from GitHub, each in a database of its own, the graphs compared by isomorphism (rdflib) | 95 of 95 |
-| `sparql` | the W3C SPARQL 1.1 query and update test cases at the commit of rdf-tests oxigraph's testsuite pins, results compared by isomorphism | 990 pass, 0 fail, 11 differ as expected (§3.1), 6 skipped ([sparql-conformance.md](sparql-conformance.md)) |
+| `sparql` | SPARQL 1.0 and 1.1 tests at the rdf-tests commit pinned by Oxigraph. The [conformance report](sparql-conformance.md) covers an earlier revision with one fewer CSV case. | 990 pass, 0 fail, 11 differ as expected, 7 skipped |
 | `endpoint` | the endpoint from a local and a remote client: the protocol, the graph store, a second database's paths, logins by `pg_hba.conf` line, TLS, sessions, cancels, terminations, switched off and on by reloads -- an idle connection closed, a request being served ended whole, a list of bad syntax refused, an address that cannot be listened on -- then the limits' settings, then the server started with the endpoint off and switched on by a reload | 97 of 97, then 8 of 8, then 4 of 4 |
 | `oxigraph` | oxigraph's CLI and server with RocksDB, built offline from cargo's checkout of the engine's commit; `bench` builds them again when they are of another commit | builds |
 | `otel-agent`, `otel` | pg_otel_probe's agent, then the probe itself, from the pinned commit of its repository, preloaded beside the module; SPARQL through SQL and the endpoint, and the spans read back from the agent's Arrow IPC files (`test/otel/otel_checks.py`); the only legs that need the probe's repository; they run only when named, or by `all` with `KB_OTEL=1` | 25 of 25 |
@@ -435,7 +507,7 @@ medians were 2.98 and 8.07 ms.
 - `kb.sparql_json()` and `kb.sparql_text()` build their whole value: at most 1 GB; `kb.sparql()` and the endpoint stream.
 - **R2RML is read pattern by pattern where a basic graph pattern does not go to SQL whole** (§4.4) -- a variable predicate, a property path with both ends its own, a pattern a template or more of the store's quads keep out -- and SPARQL updates do not write the mapped tables.
 - **SERVICE is not served**: the backend makes no requests of other servers.
-- **Estimates fit sparopt's model by two corrections** (§2.4): a lookup of a query that reads the mappings priced as 256 rows, a SERVICE capped by its most selective pattern -- a join of many rows to one of its values is more; a pattern of many units gets sparopt's heuristics. Its rules for property paths are its own: a path of zero or one step whose ends the left side of a join does not bind to nodes of the graph -- by a triple pattern -- is evaluated over every node of the graph, not for each of its solutions.
+- **Join costs.** Upstream has no dataset setting for the cost of a bound lookup. The previous fork priced each R2RML lookup as 256 scanned rows. Joins outside SQL pushdown may now make more individual SQL calls. Check `kb.sparql_explain()` for repeated lookups on large mappings. The optimizer also uses heuristics for complex paths and patterns with many mapping units (§2.4).
 - **The endpoint** speaks HTTP/1.1 only; its passwords travel in HTTP's basic authentication, in the clear without TLS; a connection is one database and one role; each connection is a background worker.
 - **Row-level security on `kb.quads`** is refused (§3.4).
 - Each backend has its own term cache and its own compiled mappings and plans.
@@ -443,8 +515,6 @@ medians were 2.98 and 8.07 ms.
 - **A SPARQL plan is a span's attribute, not spans of its own** (§2.8): the probe offers extensions attributes, not spans; and a statement's several calls keep the longest one's text and plan.
 
 ## 9. Decisions
-
-Decided (2026-10-19 and 2026-10-23), within the request and by the user's own:
 
 - **The endpoint's paths, parameters and answers are oxigraph's server's, below a database's name, and there is no path without one**: `/<database>/query` (decided by the user, 2026-10-19).
 - **Literals as values, the default graph the store's own, CLEAR keeping named graphs**: oxigraph's store's answers (§1.6).
@@ -454,7 +524,7 @@ Decided (2026-10-19 and 2026-10-23), within the request and by the user's own:
 - **Traces through pg_otel_probe's published API alone** (§2.8), asked for by the user: nothing of the probe changed.
 - **A reload switches the endpoint on and off**, through `kb.endpoint_listen_addresses` alone, with no setting of its own (decided by the user, 2026-10-19): the acceptor runs whenever the module is preloaded; a session switched off ends the request it serves, then closes (§2.7, §5.1, §5.2).
 - **The default build from public sources, on GitHub's runners** (asked for by the user, 2026-10-19): PostgreSQL 19's official image in place of pg_accel's, the test cases fetched from GitHub; the otel legs, which need pg_opentelemetry_probe, run only when named. The tree's text is English, which `checks` keeps.
-- **oxigraph from the user's fork, fetched by cargo**: `igor-suhorukov/oxigraph` at `f0a06d83d90` (decided by the user, 2026-10-19), in place of a snapshot of a local checkout. oxigraph's published crates, 0.5.12 on crates.io, are older than the API the engine is written against -- oxstr's `OxString` in oxrdf's and spareval's signatures, among others -- so the move to them waits for 0.6: the seven `rev`s of `engine/Cargo.toml` replaced by a `version`.
+- **Upstream Oxigraph.** On 2026-12-24 the engine moved from the optimizer fork to the upstream commit listed above. The [build instructions](../README.md#building-and-testing) describe the eventual move to published crates and the corresponding change to the benchmark CLI build.
 
 Left to the user:
 
@@ -462,6 +532,6 @@ Left to the user:
 2. **The store's density** (§3.5): after the bulk mode, narrower keys or an index access method with prefix-compressed leaves; a table access method only if those do not suffice.
 3. **SERVICE**: federated queries from the backend, through an HTTP client the engine would have to carry.
 4. **A SPARQL plan's nodes as spans** of their own, as the probe makes PostgreSQL's: an API for an extension's own spans, which the probe would have to offer.
-5. **W3C SPARQL conformance to 1007 of 1007** ([sparql-conformance.md](sparql-conformance.md)): the runner's lax cardinality and CSV tests, a store mode that keeps literals' lexical forms, two fixes of spareval's in oxigraph.
-6. **The store's statistics for sparopt's join order** (§8): `KbDataset`'s estimates (`engine/src/dataset.rs`) -- a pattern's quads counted in an index up to a cap, a predicate's triples and distinct subjects and objects from `pg_statistic` or a summary of its own -- for the costs the fork's optimizer computes.
+5. **Full W3C SPARQL conformance** ([sparql-conformance.md](sparql-conformance.md)): the runner's lax cardinality and CSV tests, a store mode that keeps literals' lexical forms, two fixes of spareval's in oxigraph.
+6. **Cheaper join estimates** (§2.4). A summary of per-predicate counts could replace repeated sampling of `kb.quads` across queries.
 7. **A remote.** The tree is a git repository since 2026-10-19, with no remote: `.github/workflows/build.yml` runs once it is pushed to GitHub.

@@ -20,7 +20,7 @@ use crate::error::{EResult, EngineError};
 use crate::ffi::*;
 use crate::format;
 use crate::host::{Host, HostWriter};
-use crate::r2rml;
+use crate::{r2rml, stats};
 
 /// What a query reads, from KbQuerySpec or an HTTP request.
 #[derive(Default, Clone)]
@@ -149,24 +149,24 @@ impl KbQuery {
         explain: bool,
     ) -> EResult<Self> {
         let mut query = parse_query(text, base_iri)?;
-        let operation = match &query {
-            Query::Select { .. } => "SELECT",
-            Query::Ask { .. } => "ASK",
-            Query::Construct { .. } => "CONSTRUCT",
-            Query::Describe { .. } => "DESCRIBE",
+        let default_dataset = query.dataset().is_none()
+            && !options.union_default_graph
+            && options.default_graphs.is_empty()
+            && options.named_graphs.is_empty();
+        let (operation, expression) = match &mut query {
+            Query::Select(q) => ("SELECT", &mut q.expression),
+            Query::Ask(q) => ("ASK", &mut q.expression),
+            Query::Construct(q) => ("CONSTRUCT", &mut q.expression),
+            Query::Describe(q) => ("DESCRIBE", &mut q.pattern),
         };
         let dataset = dataset(host, options.with_mappings)?;
-        // the basic graph patterns the mappings answer, as SQL queries
-        // (r2rml/pushdown.rs), over the query's own default dataset only
         let plans = match &dataset.0.virt {
-            Some(virt)
-                if r2rml::pushdown::enabled()
-                    && query.dataset().is_none()
-                    && !options.union_default_graph
-                    && options.default_graphs.is_empty()
-                    && options.named_graphs.is_empty() =>
-            {
-                r2rml::pushdown::rewrite(&mut query, &host, virt.set())?
+            Some(virt) if default_dataset && r2rml::pushdown::enabled() => {
+                r2rml::pushdown::rewrite(expression, &host, virt.set())?
+            }
+            None if default_dataset && stats::enabled() => {
+                stats::plan_path_join(expression, &dataset);
+                Vec::new()
             }
             _ => Vec::new(),
         };
@@ -179,11 +179,12 @@ impl KbQuery {
         let mut prepared = evaluator.prepare(&query);
         options.apply(prepared.dataset_mut())?;
         let (results, explanation) = if explain {
-            let (results, explanation) = prepared.explain(dataset);
+            let (results, explanation) = prepared.explain(dataset.clone());
             (results?, Some(explanation))
         } else {
-            (prepared.execute(dataset)?, None)
+            (prepared.execute(dataset.clone())?, None)
         };
+        dataset.finish_planning()?;
         let (kind, variables, state) = match results {
             QueryResults::Solutions(solutions) => (
                 KB_QUERY_SELECT,

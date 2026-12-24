@@ -7,7 +7,8 @@ server up and the endpoint on 127.0.0.1:7878:
      (ANALYZE) -- the index-only scans want the visibility map -- with the
      time, the WAL written, and each relation's size;
   3. loaded into oxigraph's own store by its CLI's bulk loader (RocksDB),
-     with the time and the size of its directory;
+     then optimized to collect join statistics before opening it read-only.
+     Measure both steps separately and record the final directory size.
   4. each query through oxigraph's server (serve-read-only on
      127.0.0.1:7979), through the store's endpoint, and through SQL
      (kb.sparql_text()): JSON results, or N-Triples for graphs, the same
@@ -296,10 +297,15 @@ def main():
     subprocess.run([OXIGRAPH, "load", "--location", ox_dir, "--file", data], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ox_load_s = time.perf_counter() - t
+    # Upstream persists SPARQL statistics when optimizing the store.
+    t = time.perf_counter()
+    subprocess.run([OXIGRAPH, "optimize", "--location", ox_dir], check=True)
+    ox_optimize_s = time.perf_counter() - t
     ox_total, ox_sst = du(ox_dir)
-    results["oxigraph"] = {"load_s": ox_load_s, "bytes": ox_total, "sst_bytes": ox_sst}
+    results["oxigraph"] = {"load_s": ox_load_s, "optimize_s": ox_optimize_s,
+                           "bytes": ox_total, "sst_bytes": ox_sst}
     print(f"oxigraph: loaded in {ox_load_s:.1f} s ({info['triples'] / ox_load_s:,.0f} t/s, bulk loader), "
-          f"{ox_total >> 20} MB ({ox_total / info['triples']:.0f} B/triple)", flush=True)
+          f"optimize {ox_optimize_s:.1f} s, {ox_total >> 20} MB ({ox_total / info['triples']:.0f} B/triple)", flush=True)
 
     server = subprocess.Popen([OXIGRAPH, "serve-read-only", "--location", ox_dir, "--bind", "127.0.0.1:7979"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -359,7 +365,7 @@ def report(r):
         "|---|---:|---:|",
         f"| load | {s['load_s']:.1f} s ({s['loaded'] / s['load_s']:,.0f} quads/s), one transaction"
         f" | {o['load_s']:.1f} s ({d['triples'] / o['load_s']:,.0f} triples/s), bulk loader |",
-        f"| after the load | VACUUM (ANALYZE) {s['vacuum_s']:.1f} s | -- |",
+        f"| after the load | VACUUM (ANALYZE) {s['vacuum_s']:.1f} s | oxigraph optimize {o['optimize_s']:.1f} s |",
         f"| on disk | {mb(s['bytes'])} ({s['bytes'] / s['quads']:.0f} B/quad) + {mb(s['wal_bytes'])} of WAL"
         f" | {mb(o['bytes'])} ({o['bytes'] / d['triples']:.0f} B/triple) |",
         f"| bulk load (`bulk => true`) | {b['load_s']:.1f} s ({b['quads'] / b['load_s']:,.0f} quads/s), then VACUUM"

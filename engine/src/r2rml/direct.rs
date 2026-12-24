@@ -56,15 +56,21 @@ impl Json {
     }
 }
 
+fn next_event<'a>(parser: &mut SliceJsonParser<'a>) -> EResult<JsonEvent<'a>> {
+    parser
+        .next()
+        .ok_or_else(|| EngineError::invalid("unexpected end of JSON"))?
+        .map_err(|e| EngineError::invalid(format!("invalid JSON: {e}")))
+}
+
 fn parse_value(parser: &mut SliceJsonParser<'_>, first: JsonEvent<'_>) -> EResult<Json> {
-    let syntax = |e: json_event_parser::JsonSyntaxError| EngineError::invalid(format!("invalid JSON: {e}"));
     Ok(match first {
         JsonEvent::String(s) => Json::String(s.into_owned()),
         JsonEvent::Number(_) | JsonEvent::Boolean(_) | JsonEvent::Null => Json::Other,
         JsonEvent::StartArray => {
             let mut items = Vec::new();
             loop {
-                match parser.parse_next().map_err(syntax)? {
+                match next_event(parser)? {
                     JsonEvent::EndArray => break,
                     event => items.push(parse_value(parser, event)?),
                 }
@@ -74,11 +80,11 @@ fn parse_value(parser: &mut SliceJsonParser<'_>, first: JsonEvent<'_>) -> EResul
         JsonEvent::StartObject => {
             let mut fields = Vec::new();
             loop {
-                match parser.parse_next().map_err(syntax)? {
+                match next_event(parser)? {
                     JsonEvent::EndObject => break,
                     JsonEvent::ObjectKey(k) => {
                         let k = k.into_owned();
-                        let event = parser.parse_next().map_err(syntax)?;
+                        let event = next_event(parser)?;
                         fields.push((k, parse_value(parser, event)?));
                     }
                     _ => return Err(EngineError::invalid("invalid JSON object")),
@@ -92,9 +98,7 @@ fn parse_value(parser: &mut SliceJsonParser<'_>, first: JsonEvent<'_>) -> EResul
 
 fn parse_json(text: &str) -> EResult<Json> {
     let mut parser = SliceJsonParser::new(text.as_bytes());
-    let first = parser
-        .parse_next()
-        .map_err(|e| EngineError::invalid(format!("invalid JSON: {e}")))?;
+    let first = next_event(&mut parser)?;
     parse_value(&mut parser, first)
 }
 

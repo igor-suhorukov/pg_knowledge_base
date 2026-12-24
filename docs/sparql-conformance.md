@@ -6,8 +6,8 @@ in it is built.
 
 | | |
 |---|---|
-| The tests | w3c/rdf-tests at `d5d930b`, the commit oxigraph's testsuite pins: SPARQL 1.0 syntax and evaluation, SPARQL 1.1 query and update, the JSON and the CSV/TSV results (`test/sparql/run_w3c.py`) |
-| oxigraph | `1bf3a924c9f` (`0.6.0-dev`); the line numbers below are of that commit. The engine is built since from `f0a06d83d90` of the fork `igor-suhorukov/oxigraph`, where the files cited are the same and the counts too (`runs/20261019T092544-sparql`) |
+| The tests | w3c/rdf-tests at `d5d930b`, the revision Oxigraph pinned at the time of this report. The current suite also includes the CSV line-ending case `csv04`. |
+| oxigraph | `1bf3a924c9f` (`0.6.0-dev`). Line numbers below refer to that commit. See [design.md](design.md) for the current upstream revision and test counts. |
 | pg_knowledge_base | the tree of 2026-10-19 (docs/design.md) |
 
 **How statements are marked.** A statement with a file reference is what
@@ -139,16 +139,9 @@ few lines, in oxigraph. **1007 of 1007** with §1--§3.
 After the four, `OXIGRAPH_SKIPS` and `EXPECTED_DIFFERENCES` in `run_w3c.py`
 are empty.
 
-**oxigraph's fixes upstream.** §3 and §4 are oxigraph's, and are best made
-there, as pull requests; they would end oxigraph's own skips too. The
-engine takes them in by moving the `rev`s of `engine/Cargo.toml`: to
-oxigraph's commit once merged, or before that to a commit of the fork it is
-built from, as it takes the optimizer's work now. The checkout at
-`~/dev/projects/oxigraph` holds others' work under way: a fix is made on a
-branch or a worktree of its own, never in that tree. Patches kept here --
-a copy of oxigraph's crates under `[patch]` -- would depart from
-docs/design.md's first rule, that oxigraph's crates are linked and not
-copied.
+**Upstream fixes.** Propose the changes in §3 and §4 to Oxigraph. Once
+merged, update the seven upstream revisions in `engine/Cargo.toml` together
+and regenerate the lockfile with `test/run.sh fetch`.
 
 **The test cases' own commit.** Later revisions of w3c/rdf-tests may have
 brought some of these expectations to RDF 1.1 -- `reduced-2`'s, for one

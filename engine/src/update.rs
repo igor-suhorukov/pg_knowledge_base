@@ -9,9 +9,7 @@
 //! A port of oxigraph's evaluator to this store's writer: Copyright (c) 2018
 //! Oxigraph developers, MIT OR Apache-2.0, used here under Apache-2.0.
 
-use oxiri::Iri;
 use oxrdf::{BlankNode, GraphName as OxGraphName, NamedOrBlankNode, Quad as OxQuad, Term as OxTerm};
-use oxstr::OxString;
 use rustc_hash::FxHashMap;
 use spareval::{DeleteInsertQuad, QueryDatasetSpecification};
 use spargebra::SparqlParser;
@@ -45,10 +43,9 @@ pub fn update(host: Host, text: &str, options: &UpdateOptions) -> EResult<()> {
     let mut evaluator = Evaluator {
         host,
         writer: StoreWriter::new(host, 8192),
-        base_iri: update.base_iri.clone(),
         options,
     };
-    for operation in &update.operations {
+    for operation in &update.to_graph_operations() {
         evaluator.eval(operation)?;
         evaluator.writer.flush()?;
         host.check_interrupts()?;
@@ -59,7 +56,6 @@ pub fn update(host: Host, text: &str, options: &UpdateOptions) -> EResult<()> {
 struct Evaluator<'a> {
     host: Host,
     writer: StoreWriter,
-    base_iri: Option<Iri<OxString>>,
     options: &'a UpdateOptions,
 }
 
@@ -80,7 +76,7 @@ impl Evaluator<'_> {
         let mut bnodes = FxHashMap::default();
         for quad in &operation.data {
             let quad = convert_quad(quad, &mut bnodes);
-            self.writer.insert(quad.as_ref())?;
+            self.writer.insert(&quad)?;
         }
         Ok(())
     }
@@ -88,14 +84,14 @@ impl Evaluator<'_> {
     fn eval_delete_data(&mut self, operation: &DeleteDataOperation) -> EResult<()> {
         for quad in &operation.data {
             let quad = convert_ground_quad(quad);
-            self.writer.delete(quad.as_ref())?;
+            self.writer.delete(&quad)?;
         }
         Ok(())
     }
 
     fn eval_delete_insert(&mut self, operation: &DeleteInsertOperation) -> EResult<()> {
         let evaluator = query::evaluator();
-        let mut prepared = evaluator.prepare_delete_insert(operation, self.base_iri.as_ref());
+        let mut prepared = evaluator.prepare_delete_insert(operation);
         if operation.using.is_none() {
             // the protocol's using-graph-uri, using-named-graph-uri and the
             // union default graph, where the update names no USING
@@ -104,18 +100,18 @@ impl Evaluator<'_> {
             *prepared.dataset_mut() = using;
         }
         let dataset = query::dataset(self.host, self.options.using.with_mappings)?;
-        let mutations = prepared
-            .execute(dataset)?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mutations = prepared.execute(dataset.clone())?;
+        dataset.finish_planning()?;
+        let mutations = mutations.collect::<Result<Vec<_>, _>>()?;
         for mutation in &mutations {
             if let DeleteInsertQuad::Delete(quad) = mutation {
-                self.writer.delete(quad.as_ref())?;
+                self.writer.delete(quad)?;
             }
         }
         self.writer.flush_deletes()?;
         for mutation in &mutations {
             if let DeleteInsertQuad::Insert(quad) = mutation {
-                self.writer.insert(quad.as_ref())?;
+                self.writer.insert(quad)?;
             }
         }
         Ok(())
@@ -145,12 +141,12 @@ impl Evaluator<'_> {
             .decode_utf8()
             .map_err(|e| EngineError::invalid(format!("LOAD <{source}>: {e}")))?;
         let graph = match &operation.destination {
-            GraphName::NamedNode(g) => {
+            Some(g) => {
                 // the graph is there once loaded into, even from an empty document
-                self.writer.insert_graph(g.as_ref().into());
+                self.writer.insert_graph(g);
                 OxGraphName::NamedNode(g.clone())
             }
-            GraphName::DefaultGraph => OxGraphName::DefaultGraph,
+            None => OxGraphName::DefaultGraph,
         };
         self.writer.flush()?;
         let spec = load::LoadOptions {
@@ -180,7 +176,7 @@ impl Evaluator<'_> {
                 )))
             }
         } else {
-            self.writer.insert_graph(operation.graph.as_ref().into());
+            self.writer.insert_graph(&operation.graph);
             Ok(())
         }
     }
