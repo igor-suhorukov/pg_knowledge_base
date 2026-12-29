@@ -96,4 +96,10 @@ SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) (MAX(?x) AS ?h)
                         WHERE {GRAPH <https://ex.org/g/5> {?s <urn:x> ?x}}');
 SELECT rel.check_plan('SELECT (SUM(?x) AS ?n) WHERE {GRAPH ?g {?s <urn:x> ?x}}');
 SELECT rel.check_plan('SELECT (COUNT(?missing) AS ?n) WHERE {GRAPH ?g {?s <urn:x> ?x}}');
+SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY DESC(?x) LIMIT 2 OFFSET 1', true);
+SELECT rel.check_plan('SELECT ?l ?x WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:x> ?x}} ORDER BY ?l DESC(?x)', true);
+SELECT rel.check_plan('SELECT ?g (MIN(?x) AS ?m) WHERE {GRAPH ?g {?s <urn:x> ?x}}
+                        GROUP BY ?g ORDER BY DESC(?m) LIMIT 3', true);
+SELECT rel.check_plan('SELECT ?x WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?x LIMIT 0', true);
+SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?s LIMIT 2', true);
 ROLLBACK;

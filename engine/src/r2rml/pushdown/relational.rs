@@ -6,7 +6,7 @@
 mod keys;
 
 use super::*;
-use spargebra::algebra::{AggregateExpression as Aggregate, Expression, QueryExpression as E};
+use spargebra::algebra::{AggregateExpression as Aggregate, Expression, OrderExpression, QueryExpression as E};
 use spargebra::vocab::sparql;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -378,8 +378,89 @@ impl Query {
     }
 }
 
+// Only remove a modifier after translating the entire ordered slice.
+// Projection without DISTINCT preserves multiplicity. A variable alias
+// also preserves the exact sort key.
+#[derive(Default)]
+struct Modifiers {
+    offset: u64,
+    limit: Option<u64>,
+    order: Vec<(Variable, bool)>,
+}
+
+impl Modifiers {
+    fn read(mut e: &E) -> Option<Self> {
+        let mut m = Self::default();
+        if let E::Slice { inner, offset, limit } = e {
+            if *offset > i64::MAX as u64 || limit.is_some_and(|n| n > i64::MAX as u64) {
+                return None;
+            }
+            m.offset = *offset;
+            m.limit = *limit;
+            e = inner;
+        }
+        if let E::Project { inner, .. } = e {
+            e = inner;
+        }
+        if let E::OrderBy { inner, expression } = e {
+            for order in expression {
+                m.order.push(match order {
+                    OrderExpression::Asc(Expression::Variable(v)) => (v.clone(), false),
+                    OrderExpression::Desc(Expression::Variable(v)) => (v.clone(), true),
+                    _ => return None,
+                });
+            }
+            e = inner;
+        }
+        while let E::Extend { inner, variable, expression: Expression::Variable(from) } = e {
+            for (v, _) in &mut m.order {
+                if *v == *variable {
+                    *v = from.clone();
+                }
+            }
+            e = inner;
+        }
+        (matches!(e, E::Group { .. } | E::Graph { .. } | E::Bgp { .. })
+            && (!m.order.is_empty() || m.limit.is_some() || m.offset > 0)).then_some(m)
+    }
+
+    fn apply(&self, query: &mut Query) -> bool {
+        let mut keys = Vec::new();
+        for (var, desc) in &self.order {
+            let Some(field) = query.fields.iter().find(|f| f.var == *var) else { return false };
+            if !matches!(field.shape, Shape::Literal(_)) {
+                return false;
+            }
+            let direction = if *desc { "DESC NULLS LAST" } else { "ASC NULLS FIRST" };
+            keys.push(format!("{} {direction}", field.columns[0]));
+        }
+        if !keys.is_empty() {
+            query.sql.push_str(&format!(" ORDER BY {}", keys.join(", ")));
+        }
+        if let Some(limit) = self.limit {
+            query.sql.push_str(&format!(" LIMIT {limit}"));
+        }
+        if self.offset > 0 {
+            query.sql.push_str(&format!(" OFFSET {}", self.offset));
+        }
+        true
+    }
+
+    fn remove(e: &mut E) {
+        match e {
+            E::Slice { inner, .. } | E::OrderBy { inner, .. } => {
+                *e = std::mem::replace(inner.as_mut(), E::Bgp { patterns: Vec::new() });
+                Self::remove(e);
+            }
+            E::Project { inner, .. } => Self::remove(inner),
+            _ => (),
+        }
+    }
+}
+
 pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Option<Query>> {
-    let mut body = expression;
+    let modifiers = Modifiers::read(expression);
+    let mut body = &mut *expression;
     while let E::Project { inner, .. } | E::Extend { inner, .. }
         | E::Slice { inner, .. } | E::OrderBy { inner, .. } = body
     {
@@ -390,7 +471,7 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
         e => e,
     };
     let Some((graph, triples)) = bgp_in(input) else { return Ok(None) };
-    if triples.is_empty() || (triples.len() == 1 && !matches!(body, E::Group { .. })) {
+    if triples.is_empty() || (triples.len() == 1 && modifiers.is_none() && !matches!(body, E::Group { .. })) {
         return Ok(None);
     }
     let mut choices = Vec::new();
@@ -423,13 +504,20 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
     }
     keys::simplify(&rewriter.host, &mut scans)?;
     let Some(query) = Query::join(&scans) else { return Ok(None) };
-    let query = if let E::Group { variables, aggregates, .. } = &*body {
+    let mut query = if let E::Group { variables, aggregates, .. } = &*body {
         let Some(grouped) = query.group(variables, aggregates) else { return Ok(None) };
         grouped
     } else {
         query
     };
+    let applied = modifiers.is_some_and(|m| m.apply(&mut query));
+    if !applied && triples.len() == 1 && !matches!(body, E::Group { .. }) {
+        return Ok(None);
+    }
     let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
     *body = service(0, original);
+    if applied {
+        Modifiers::remove(expression);
+    }
     Ok(Some(query))
 }
