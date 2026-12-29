@@ -6,3 +6,4 @@ t
 f
 ERROR:  The function <urn:postgres:function:upper> is not supported
 OK
+BO|25|f

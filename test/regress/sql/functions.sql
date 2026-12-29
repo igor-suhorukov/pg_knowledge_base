@@ -81,3 +81,21 @@ SELECT * FROM kb.sparql('SELECT (BOUND(?x) AS ?v) WHERE {
 ROLLBACK TO before_removal;
 SELECT * FROM kb.sparql('SELECT (<urn:postgres:function:upper>("ok") AS ?x) WHERE {}') AS t(x text);
 ROLLBACK;
+
+BEGIN;
+CREATE FUNCTION public.xpath_value(text, text) RETURNS text
+LANGUAGE sql STABLE STRICT AS $$
+    SELECT (xpath($2, $1::xml))[1]::text
+$$;
+DO $$ BEGIN
+    PERFORM kb.register_function('urn:postgres:function:xpath_value', 'public.xpath_value(text,text)');
+END $$;
+SELECT * FROM kb.sparql($$
+    PREFIX pg: <urn:postgres:function:>
+    SELECT (UCASE(SUBSTR("Book",1,2)) AS ?label) ?price (BOUND(?missing) AS ?found) WHERE {
+        BIND("<book><price>25</price><price>30</price></book>" AS ?data)
+        BIND(pg:xpath_value(?data, "/book/price/text()") AS ?price)
+        BIND(pg:xpath_value(?data, "/book/discount/text()") AS ?missing)
+    }
+$$) AS t(label text, price numeric, found boolean);
+ROLLBACK;

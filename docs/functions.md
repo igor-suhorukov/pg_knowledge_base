@@ -56,3 +56,34 @@ Changes to the registry are transactional.
 ```sql
 SELECT kb.unregister_function('urn:postgres:function:price');
 ```
+
+## XPath and XQuery
+
+[SPARQL 1.1](https://www.w3.org/TR/sparql11-query/#expressions) borrows
+some functions and operators from XPath and XQuery. Use SPARQL names such
+as `UCASE`, `SUBSTR`, `CONTAINS`, `REGEX` and `REPLACE`. For example,
+`UCASE(SUBSTR("Book", 1, 2))` returns `"BO"`. The bundled Oxigraph engine
+does not evaluate XQuery documents, FLWOR expressions or arbitrary
+functions in the `http://www.w3.org/2005/xpath-functions#` namespace.
+
+To extract a single value from an XML literal, register a wrapper around
+[PostgreSQL XPath 1.0](https://www.postgresql.org/docs/19/functions-xml.html).
+For repeated elements, use [RML with XMLTABLE](rml.md#xpath).
+
+```sql
+CREATE FUNCTION public.xpath_value(text, text) RETURNS text
+LANGUAGE sql STABLE STRICT AS $$
+    SELECT (xpath($2, $1::xml))[1]::text
+$$;
+SELECT kb.register_function('urn:postgres:function:xpath_value', 'public.xpath_value(text,text)');
+
+SELECT * FROM kb.sparql($$
+    PREFIX pg: <urn:postgres:function:>
+    SELECT (pg:xpath_value("<book><price>25</price></book>", "/book/price/text()") AS ?price)
+    WHERE {}
+$$) AS t(price numeric);
+```
+
+This wrapper returns the first match serialized as XML. The example selects
+a text node and PostgreSQL reads its value as the number 25. An empty match
+leaves `?price` unbound.
