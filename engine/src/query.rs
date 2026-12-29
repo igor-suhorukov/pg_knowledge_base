@@ -59,6 +59,18 @@ impl DatasetOptions {
 /// The evaluator every query and update uses: oxigraph's, as its store
 /// configures it.
 pub fn evaluator(host: Host, may_call: bool) -> EResult<QueryEvaluator> {
+    // GeoSPARQL pulls in geo's parallel polygon operations. Keep the
+    // library-local Rayon pool on the sole PostgreSQL backend thread.
+    static GEO_POOL: std::sync::LazyLock<Result<(), String>> = std::sync::LazyLock::new(|| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .use_current_thread()
+            .build_global()
+            .map_err(|e| e.to_string())
+    });
+    if let Err(reason) = &*GEO_POOL {
+        return Err(EngineError::internal(format!("initializing GeoSPARQL: {reason}")));
+    }
     let mut evaluator = QueryEvaluator::new();
     if may_call && host.has_scalars() {
         for row in host.sql_open(

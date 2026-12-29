@@ -24,7 +24,7 @@ oxsdatatypes = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc6
 oxrdfio = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
 spargebra = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["sep-0002", "sep-0006"] }
 sparopt = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
-spareval = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["sep-0002", "sep-0006", "calendar-ext"] }
+spareval = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["sep-0002", "sep-0006", "calendar-ext", "geosparql"] }
 sparesults = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
 oxiri = "0.3.1"
 oxstr = "0.2"
@@ -35,6 +35,7 @@ form_urlencoded = "1.2"
 percent-encoding = "2.3"
 json-event-parser = "0.3"
 csv = "1.4"
+rayon = "1.12"
 
 # panic = "unwind": every entry point catches a panic and returns it as an
 # error (src/ffi.rs), so that it never unwinds into PostgreSQL's frames.
