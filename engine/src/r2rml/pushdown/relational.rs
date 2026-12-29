@@ -307,6 +307,39 @@ impl Query {
         Some(Self { sql, params, fields })
     }
 
+    // Each side has already removed duplicate RDF bindings. A solution
+    // with no match gets NULL in every component contributed by the right.
+    fn combine(mut self, mut other: Query, optional: bool) -> Option<Self> {
+        let mut tests = Vec::new();
+        let mut out = vec!["l.*".to_owned()];
+        for mut field in other.fields {
+            if let Some(left) = self.fields.iter().find(|f| f.var == field.var) {
+                if field.shape != left.shape || left.nullable || field.nullable {
+                    return None;
+                }
+                for (a,b) in left.columns.iter().zip(field.columns) {
+                    tests.push(format!("l.{a} = r.{b}"));
+                }
+            } else {
+                field.nullable |= optional;
+                for (i, col) in field.columns.iter_mut().enumerate() {
+                    let alias = format!("j{}_{}", self.fields.len(), i);
+                    out.push(format!("r.{col} AS {alias}"));
+                    *col = alias;
+                }
+                self.fields.push(field);
+            }
+        }
+        if tests.is_empty() {
+            return None;
+        }
+        let join = if optional { "LEFT JOIN" } else { "JOIN" };
+        self.sql = format!("SELECT {} FROM ({}) AS l {join} ({}) AS r ON {}",
+            out.join(", "), self.sql, other.sql, and(tests));
+        self.params.append(&mut other.params);
+        Some(self)
+    }
+
     // RDF equality is component equality for each of these fields.
     // Only projected fields participate in DISTINCT.
     fn distinct(&mut self, variables: &[Variable]) -> Option<()> {
@@ -341,17 +374,25 @@ impl Query {
             let (expr, shape, nullable) = match aggregate {
                 Aggregate::CountSolutions { distinct: false } =>
                     ("pg_catalog.count(*)".to_owned(), Shape::Literal(Kind::Integer), false),
+                Aggregate::CountSolutions { distinct: true } => {
+                    let cols: Vec<_> = self.fields.iter().flat_map(|f| f.columns.iter().cloned()).collect();
+                    (format!("pg_catalog.count(DISTINCT ROW({}))", cols.join(", ")),
+                        Shape::Literal(Kind::Integer), false)
+                }
                 Aggregate::FunctionCall { name, expr: Expression::Variable(v), distinct, scalarvals }
                     if scalarvals.is_empty() =>
                 {
                     let f = field(v)?;
                     let arg = f.columns.join(", ");
                     if *name == sparql::AGG_COUNT {
-                        let count = if *distinct {
+                        let mut count = if *distinct {
                             format!("pg_catalog.count(DISTINCT ({arg}))")
                         } else {
                             "pg_catalog.count(*)".to_owned()
                         };
+                        if f.nullable {
+                            count.push_str(&format!(" FILTER (WHERE {} IS NOT NULL)", f.columns.first()?));
+                        }
                         (count, Shape::Literal(Kind::Integer), false)
                     } else if matches!(f.shape, Shape::Literal(_)) {
                         let op = if *name == sparql::AGG_MIN {
@@ -498,7 +539,7 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
     }
     if let E::Distinct { inner } = body {
         let E::Project { variables, inner: input } = inner.as_ref() else { return Ok(None) };
-        if !matches!(input.as_ref(), E::Graph { .. } | E::Bgp { .. } | E::OrderBy { .. } | E::Join { .. } | E::Filter { .. }) {
+        if !matches!(input.as_ref(), E::Graph { .. } | E::Bgp { .. } | E::OrderBy { .. } | E::Join { .. } | E::LeftJoin { .. } | E::Filter { .. }) {
             return Ok(None);
         }
         ordered = matches!(input.as_ref(), E::OrderBy { .. });
@@ -560,13 +601,18 @@ fn build(e: &E, graph: Option<&NamedNodePattern>, rewriter: &Rewriter<'_>, base:
         E::Filter { inner, expr } => {
             return Ok(build(inner, graph, rewriter, base)?.and_then(|q| q.filter(expr, base)));
         }
-        E::Join { left, right } => {
-            let (input, variables, bindings) = match (left.as_ref(), right.as_ref()) {
-                (E::Values { variables, bindings }, other) | (other, E::Values { variables, bindings }) =>
-                    (other, variables, bindings),
-                _ => return Ok(None),
-            };
-            return Ok(build(input, graph, rewriter, base)?.and_then(|q| q.values(variables, bindings, base)));
+        E::Join { left, right } | E::LeftJoin { left, right, expression: None } => {
+            let optional = matches!(e, E::LeftJoin { .. });
+            if !optional {
+                if let (E::Values { variables, bindings }, input) | (input, E::Values { variables, bindings }) =
+                    (left.as_ref(), right.as_ref())
+                {
+                    return Ok(build(input, graph, rewriter, base)?.and_then(|q| q.values(variables, bindings, base)));
+                }
+            }
+            let Some(a) = build(left, graph, rewriter, base)? else { return Ok(None) };
+            let Some(b) = build(right, graph, rewriter, base + a.params.len())? else { return Ok(None) };
+            return Ok(a.combine(b, optional));
         }
         E::Bgp { patterns } if !patterns.is_empty() && patterns.len() <= MAX_PREDICATES => patterns,
         _ => return Ok(None),
