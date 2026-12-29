@@ -6,7 +6,8 @@
 mod keys;
 
 use super::*;
-use spargebra::algebra::QueryExpression as E;
+use spargebra::algebra::{AggregateExpression as Aggregate, Expression, QueryExpression as E};
+use spargebra::vocab::sparql;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -295,6 +296,64 @@ impl Query {
         Some(Self { sql, params, fields })
     }
 
+    // SQL below the group already gives one row per full solution.
+    // A projected variable can repeat across those rows.
+    fn group(&self, vars: &[Variable], aggregates: &[(Variable, Aggregate)]) -> Option<Self> {
+        let field = |var: &Variable| self.fields.iter().find(|f| &f.var == var);
+        let mut fields = Vec::new();
+        let mut projection = Vec::new();
+        for var in vars {
+            let f = field(var)?;
+            projection.extend(f.columns.iter().cloned());
+            fields.push(f.clone());
+        }
+        let group = if projection.is_empty() {
+            String::new()
+        } else {
+            format!(" GROUP BY {}", projection.join(", "))
+        };
+        for (var, aggregate) in aggregates {
+            let (expr, shape) = match aggregate {
+                Aggregate::CountSolutions { .. } =>
+                    ("pg_catalog.count(*)".to_owned(), Shape::Literal(Kind::Integer)),
+                Aggregate::FunctionCall { name, expr: Expression::Variable(v), distinct, scalarvals }
+                    if scalarvals.is_empty() =>
+                {
+                    let f = field(v)?;
+                    let arg = f.columns.join(", ");
+                    if *name == sparql::AGG_COUNT {
+                        let count = if *distinct {
+                            format!("pg_catalog.count(DISTINCT ({arg}))")
+                        } else {
+                            "pg_catalog.count(*)".to_owned()
+                        };
+                        (count, Shape::Literal(Kind::Integer))
+                    } else if matches!(f.shape, Shape::Literal(_)) {
+                        let op = if *name == sparql::AGG_MIN {
+                            "min"
+                        } else if *name == sparql::AGG_MAX {
+                            "max"
+                        } else {
+                            return None;
+                        };
+                        (format!("pg_catalog.{op}({arg})"), f.shape.clone())
+                    } else {
+                        return None;
+                    }
+                }
+                _ => return None,
+            };
+            let alias = format!("a{}", fields.len());
+            projection.push(format!("{expr} AS {alias}"));
+            fields.push(Field { var: var.clone(), shape, columns: vec![alias] });
+        }
+        if projection.is_empty() {
+            return None;
+        }
+        let sql = format!("SELECT {} FROM ({}) AS bindings{group}", projection.join(", "), self.sql);
+        Some(Self { sql, params: self.params.clone(), fields })
+    }
+
     pub(super) fn solutions(&self, host: Host) -> EResult<QuerySolutionIter<'static>> {
         let cursor = host.sql_open(&self.sql, &self.params, 0)?;
         let variables = self.fields.iter().map(|f| f.var.clone()).collect::<Vec<_>>();
@@ -321,13 +380,17 @@ impl Query {
 
 pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Option<Query>> {
     let mut body = expression;
-    while let E::Project { inner, .. } | E::Extend { inner, .. } | E::Group { inner, .. }
+    while let E::Project { inner, .. } | E::Extend { inner, .. }
         | E::Slice { inner, .. } | E::OrderBy { inner, .. } = body
     {
         body = inner;
     }
-    let Some((graph, triples)) = bgp_in(body) else { return Ok(None) };
-    if triples.len() < 2 {
+    let input = match &*body {
+        E::Group { inner, .. } => inner.as_ref(),
+        e => e,
+    };
+    let Some((graph, triples)) = bgp_in(input) else { return Ok(None) };
+    if triples.is_empty() || (triples.len() == 1 && !matches!(body, E::Group { .. })) {
         return Ok(None);
     }
     let mut choices = Vec::new();
@@ -360,6 +423,12 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
     }
     keys::simplify(&rewriter.host, &mut scans)?;
     let Some(query) = Query::join(&scans) else { return Ok(None) };
+    let query = if let E::Group { variables, aggregates, .. } = &*body {
+        let Some(grouped) = query.group(variables, aggregates) else { return Ok(None) };
+        grouped
+    } else {
+        query
+    };
     let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
     *body = service(0, original);
     Ok(Some(query))

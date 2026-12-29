@@ -87,4 +87,13 @@ CREATE POLICY visible ON rel.a FOR SELECT USING (i=1);
 SET LOCAL ROLE rel_reader;
 SELECT rel.check_plan('SELECT * WHERE {GRAPH ?g {?s a <urn:A>; <urn:n> ?n}}');
 RESET ROLE;
+SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) WHERE {GRAPH ?g {?s a <urn:A>}}');
+SELECT rel.check_plan('SELECT ?g (COUNT(?x) AS ?n) (MIN(?x) AS ?lo) (MAX(?x) AS ?hi)
+                        WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:x> ?x}} GROUP BY ?g');
+SELECT rel.check_plan('SELECT (COUNT(DISTINCT ?s) AS ?n) (MIN(?l) AS ?lo) (MAX(?l) AS ?hi)
+                        WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:n> ?n}}');
+SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) (MAX(?x) AS ?h)
+                        WHERE {GRAPH <https://ex.org/g/5> {?s <urn:x> ?x}}');
+SELECT rel.check_plan('SELECT (SUM(?x) AS ?n) WHERE {GRAPH ?g {?s <urn:x> ?x}}');
+SELECT rel.check_plan('SELECT (COUNT(?missing) AS ?n) WHERE {GRAPH ?g {?s <urn:x> ?x}}');
 ROLLBACK;
