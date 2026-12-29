@@ -33,7 +33,7 @@ use crate::ffi::*;
 use crate::host::{Host, MappingRow};
 use crate::query::{DatasetOptions, KbQuery};
 
-const ABI_VERSION: u32 = 6;
+const ABI_VERSION: u32 = 7;
 
 static LIBRARY_VERSION: LazyLock<CString> = LazyLock::new(|| {
     CString::new(format!(

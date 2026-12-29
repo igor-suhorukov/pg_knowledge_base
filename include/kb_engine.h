@@ -47,7 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KB_ABI_VERSION		6
+#define KB_ABI_VERSION		7
 
 /* Status codes of the entry points */
 #define KB_OK					0
@@ -228,6 +228,9 @@ typedef struct KbHost
 	/* N-Triples terms (s, p, o, g). The default graph has a NULL pointer. */
 	int32_t		(*parsed_quad) (void *ctx, const KbStr *terms);
 	int32_t		(*parsed_solution) (void *ctx, int32_t n, const KbStr *names, const KbTerm *terms);
+	/* Registered scalar functions. The result lives until the next call. */
+	int32_t		(*scalar) (void *ctx, uint32_t oid, int32_t nargs, const KbTerm *args,
+						   KbSqlValue *result, int32_t *sql_class);
 } KbHost;
 
 /*

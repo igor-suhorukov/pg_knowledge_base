@@ -281,6 +281,23 @@ impl Host {
         })
     }
 
+    pub fn has_scalars(&self) -> bool {
+        self.raw.scalar.is_some()
+    }
+
+    pub fn scalar(&self, oid: u32, args: &[KbTerm]) -> EResult<Option<(String, i32)>> {
+        let invoke = self.raw.scalar.ok_or_else(|| missing("SQL functions"))?;
+        let mut value = KbSqlValue { isnull: true, text: KbStr::EMPTY };
+        let mut class = KB_SQL_STRING;
+        ok(unsafe {
+            invoke(self.raw.ctx, oid, args.len() as i32, args.as_ptr(), &mut value, &mut class)
+        })?;
+        if value.isnull {
+            return Ok(None);
+        }
+        Ok(Some((unsafe { value.text.as_str() }?.to_owned(), class)))
+    }
+
     pub fn has_sql(&self) -> bool {
         self.raw.sql_open.is_some() && self.raw.mappings_get.is_some()
     }

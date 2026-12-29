@@ -10,3 +10,4 @@ test: replication
 test: shacl
 test: documents
 test: rml
+test: functions

@@ -58,8 +58,52 @@ impl DatasetOptions {
 
 /// The evaluator every query and update uses: oxigraph's, as its store
 /// configures it.
-pub fn evaluator() -> QueryEvaluator {
-    QueryEvaluator::new()
+pub fn evaluator(host: Host, may_call: bool) -> EResult<QueryEvaluator> {
+    let mut evaluator = QueryEvaluator::new();
+    if may_call && host.has_scalars() {
+        for row in host.sql_open(
+            "SELECT iri, target::pg_catalog.oid::pg_catalog.text FROM kb.sparql_functions",
+            &[], 0,
+        )? {
+            let row = row?;
+            let [Some(iri), Some(oid)] = row.as_slice() else {
+                return Err(EngineError::internal("invalid function registration"));
+            };
+            let function = PgFunction {
+                host,
+                oid: oid.parse().map_err(|_| EngineError::internal("invalid function OID"))?,
+                thread: std::thread::current().id(),
+            };
+            evaluator = evaluator.with_custom_function(
+                NamedNode::new(iri.clone())?, move |args| function.invoke(args),
+            );
+        }
+    }
+    Ok(evaluator)
+}
+
+// spareval requires Send + Sync. The host is valid for the lifetime of the
+// enclosing PostgreSQL call, exclusively on its backend thread.
+struct PgFunction {
+    host: Host,
+    oid: u32,
+    thread: std::thread::ThreadId,
+}
+
+unsafe impl Send for PgFunction {}
+unsafe impl Sync for PgFunction {}
+
+impl PgFunction {
+    fn invoke(&self, args: &[Term]) -> Option<Term> {
+        assert_eq!(self.thread, std::thread::current().id());
+        let params: Vec<_> = args.iter().map(|t| kb_term(Some(t))).collect();
+        // PostgreSQL keeps any callback error and rethrows it on return.
+        let (value, class) = self.host.scalar(self.oid, &params).ok()??;
+        Some(match r2rml::eval::natural_datatype(class) {
+            Some(dt) => Literal::new_typed_unchecked(value, NamedNode::new_unchecked(dt)).into(),
+            None => Literal::from(value).into(),
+        })
+    }
 }
 
 pub fn parse_query(text: &str, base_iri: Option<&str>) -> EResult<Query> {
@@ -166,7 +210,7 @@ impl KbQuery {
             }
             _ => Vec::new(),
         };
-        let evaluator = r2rml::pushdown::handlers(evaluator(), &host, &plans);
+        let evaluator = r2rml::pushdown::handlers(evaluator(host, text.contains('('))?, &host, &plans);
         let evaluator = if explain {
             evaluator.compute_statistics()
         } else {

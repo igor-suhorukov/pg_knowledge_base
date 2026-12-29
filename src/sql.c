@@ -27,6 +27,11 @@
 
 #include <math.h>
 
+#include "catalog/namespace.h"
+#include "catalog/objectaccess.h"
+#include "catalog/pg_collation.h"
+#include "catalog/pg_namespace.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "common/hashfn.h"
 #include "common/shortest_dec.h"
@@ -34,6 +39,8 @@
 #include "funcapi.h"
 #include "miscadmin.h"
 #include "tcop/utility.h"
+#include "utils/acl.h"
+#include "utils/syscache.h"
 #include "utils/builtins.h"
 #include "utils/date.h"
 #include "utils/datetime.h"
@@ -49,6 +56,7 @@
 
 struct KbSql
 {
+	MemoryContext scalar;
 	KbColumn   *columns;		/* sql_describe()'s, until its next call */
 	int			ncolumns;
 	KbMappingRow *mappings;
@@ -728,6 +736,120 @@ host_mappings_get(void *ctx, int32 *n, const KbMappingRow **rows)
 	return kb_call_guard((KbCall *) ctx, do_mappings_get, &a);
 }
 
+/* PostgreSQL scalar functions explicitly allowed in SPARQL. The registry
+ * stores regprocedure, so renaming a function cannot redirect its calls. */
+PG_FUNCTION_INFO_V1(kb_register_function);
+
+static void
+check_scalar(Oid oid, int nargs)
+{
+	HeapTuple	tuple = SearchSysCache1(PROCOID, ObjectIdGetDatum(oid));
+	Form_pg_proc proc;
+
+	if (!HeapTupleIsValid(tuple))
+		ereport(ERROR, (errcode(ERRCODE_UNDEFINED_FUNCTION),
+						errmsg("registered function %u no longer exists", oid)));
+	proc = (Form_pg_proc) GETSTRUCT(tuple);
+	if (proc->prokind != PROKIND_FUNCTION || proc->prosecdef || proc->proretset ||
+		proc->provolatile == PROVOLATILE_VOLATILE || OidIsValid(proc->provariadic) ||
+		(proc->prorettype != TEXTOID && sql_class(proc->prorettype) == KB_SQL_STRING))
+		ereport(ERROR, (errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+						errmsg("expected a stable or immutable security invoker scalar with a supported return type")));
+	for (int i = 0; i < proc->pronargs; i++)
+		if (proc->proargtypes.values[i] != TEXTOID)
+			ereport(ERROR, (errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+							errmsg("registered SPARQL functions must accept text arguments")));
+	if (nargs >= 0 && nargs != proc->pronargs)
+		ereport(ERROR, (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						errmsg("registered function %s expects %d arguments, received %d",
+							   NameStr(proc->proname), proc->pronargs, nargs)));
+	if (object_aclcheck(NamespaceRelationId, proc->pronamespace, GetUserId(), ACL_USAGE) != ACLCHECK_OK)
+		aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_SCHEMA, get_namespace_name(proc->pronamespace));
+	if (object_aclcheck(ProcedureRelationId, oid, GetUserId(), ACL_EXECUTE) != ACLCHECK_OK)
+		aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_FUNCTION, NameStr(proc->proname));
+	ReleaseSysCache(tuple);
+}
+
+Datum
+kb_register_function(PG_FUNCTION_ARGS)
+{
+	Oid			types[] = {TEXTOID, REGPROCEDUREOID};
+	Datum		values[] = {PG_GETARG_DATUM(0), PG_GETARG_DATUM(1)};
+
+	check_scalar(PG_GETARG_OID(1), -1);
+	if (SPI_connect() != SPI_OK_CONNECT)
+		elog(ERROR, "SPI_connect failed");
+	if (SPI_execute_with_args("INSERT INTO kb.sparql_functions(iri, target) VALUES ($1, $2)",
+							  2, types, values, NULL, false, 0) != SPI_OK_INSERT)
+		elog(ERROR, "could not register SPARQL function");
+	SPI_finish();
+	PG_RETURN_VOID();
+}
+
+typedef struct ScalarArgs
+{
+	Oid			oid;
+	int32		nargs;
+	const KbTerm *args;
+	KbSqlValue *result;
+	int32	   *result_class;
+} ScalarArgs;
+
+static void
+do_scalar(KbCall *call, void *arg)
+{
+	ScalarArgs *a = arg;
+	KbSql	   *s = sql_of(call);
+	MemoryContext old;
+	FmgrInfo	fn;
+	LOCAL_FCINFO(fcinfo, FUNC_MAX_ARGS);
+	Datum		result;
+
+	check_stack_depth();
+	if (s->scalar == NULL)
+		s->scalar = AllocSetContextCreate(call->mcxt, "kb scalar", ALLOCSET_SMALL_SIZES);
+	MemoryContextReset(s->scalar);
+	old = MemoryContextSwitchTo(s->scalar);
+	/* Recheck privileges and signature on every invocation, including
+	 * after SET ROLE, REVOKE or CREATE OR REPLACE FUNCTION. */
+	check_scalar(a->oid, a->nargs);
+	InvokeFunctionExecuteHook(a->oid);
+	fmgr_info(a->oid, &fn);
+	InitFunctionCallInfoData(*fcinfo, &fn, a->nargs, DEFAULT_COLLATION_OID, NULL, NULL);
+	for (int i = 0; i < a->nargs; i++)
+	{
+		if (memchr(a->args[i].value.ptr, '\0', a->args[i].value.len))
+			ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+							errmsg("NUL in a SPARQL function argument")));
+		fcinfo->args[i].value = kb_term_datum(&a->args[i], TEXTOID, -1,
+											  &fcinfo->args[i].isnull, "argument");
+	}
+	result = FunctionCallInvoke(fcinfo);
+	a->result->isnull = fcinfo->isnull;
+	if (!fcinfo->isnull)
+	{
+		Oid			type = getBaseType(get_func_rettype(a->oid));
+		Oid			output;
+		bool		varlena;
+		FmgrInfo	out;
+
+		getTypeOutputInfo(type, &output, &varlena);
+		fmgr_info(output, &out);
+		*a->result_class = sql_class(type);
+		a->result->text = kb_str(lexical(result, type, &out));
+	}
+	MemoryContextSwitchTo(old);
+}
+
+static int32
+host_scalar(void *ctx, uint32 oid, int32 nargs, const KbTerm *args,
+			KbSqlValue *result, int32 *result_class)
+{
+	ScalarArgs	a = {oid, nargs, args, result, result_class};
+
+	return kb_call_guard(ctx, do_scalar, &a);
+}
+
 void
 kb_sql_host(KbHost *host)
 {
@@ -737,6 +859,9 @@ kb_sql_host(KbHost *host)
 	host->sql_close = host_sql_close;
 	host->sql_estimate = host_sql_estimate;
 	host->mappings_get = host_mappings_get;
+	/* Other databases may still have the pre-0.3 extension installed. */
+	if (OidIsValid(get_relname_relid("sparql_functions", get_namespace_oid(KB_SCHEMA, true))))
+		host->scalar = host_scalar;
 }
 
 void

@@ -27,6 +27,7 @@ server preloading the extension, reconnect and
 run `ALTER EXTENSION pg_knowledge_base UPDATE TO '0.3'`.
 
 See [document functions](documents.md) for working with RDF without loading it.
+See [registered PostgreSQL functions](functions.md) for custom SPARQL expressions.
 
 ## Query and update RDF from SQL
 

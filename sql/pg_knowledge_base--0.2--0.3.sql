@@ -19,3 +19,16 @@ LANGUAGE C STRICT STABLE;
 CREATE FUNCTION kb.delimited_rows(data text, format text DEFAULT 'csv')
 RETURNS SETOF jsonb AS 'MODULE_PATHNAME', 'kb_delimited_rows'
 LANGUAGE C STRICT STABLE;
+
+-- Only the registry owner can publish functions by default.
+CREATE TABLE kb.sparql_functions (
+    iri text PRIMARY KEY CHECK (iri COLLATE "C" ~ '^urn:postgres:function:[A-Za-z_][A-Za-z0-9_.-]*$'),
+    target regprocedure NOT NULL
+);
+GRANT SELECT ON kb.sparql_functions TO PUBLIC;
+SELECT pg_catalog.pg_extension_config_dump('kb.sparql_functions', '');
+
+CREATE FUNCTION kb.register_function(iri text, target regprocedure)
+RETURNS void AS 'MODULE_PATHNAME', 'kb_register_function'
+LANGUAGE C STRICT VOLATILE;
+REVOKE EXECUTE ON FUNCTION kb.register_function(text, regprocedure) FROM PUBLIC;

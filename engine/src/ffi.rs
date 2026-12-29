@@ -165,6 +165,9 @@ pub struct KbHost {
     pub check_interrupts: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
     pub parsed_quad: Option<unsafe extern "C" fn(*mut c_void, *const KbStr) -> i32>,
     pub parsed_solution: Option<unsafe extern "C" fn(*mut c_void, i32, *const KbStr, *const KbTerm) -> i32>,
+    pub scalar: Option<unsafe extern "C" fn(
+        *mut c_void, u32, i32, *const KbTerm, *mut KbSqlValue, *mut i32,
+    ) -> i32>,
 }
 
 pub const KB_QUERY_SELECT: i32 = 1;

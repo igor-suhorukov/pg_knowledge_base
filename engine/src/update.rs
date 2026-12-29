@@ -90,7 +90,7 @@ impl Evaluator<'_> {
     }
 
     fn eval_delete_insert(&mut self, operation: &DeleteInsertOperation) -> EResult<()> {
-        let evaluator = query::evaluator();
+        let evaluator = query::evaluator(self.host, true)?;
         let mut prepared = evaluator.prepare_delete_insert(operation);
         if operation.using.is_none() {
             // the protocol's using-graph-uri, using-named-graph-uri and the

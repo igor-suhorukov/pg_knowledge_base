@@ -37,7 +37,7 @@ use crate::terms::{self, Tk};
 
 /// The XML Schema datatype of a natural RDF literal of a SQL class (R2RML
 /// §10.2); None: a plain literal.
-fn natural_datatype(class: i32) -> Option<&'static str> {
+pub(crate) fn natural_datatype(class: i32) -> Option<&'static str> {
     Some(match class {
         KB_SQL_INTEGER => "http://www.w3.org/2001/XMLSchema#integer",
         KB_SQL_DECIMAL => "http://www.w3.org/2001/XMLSchema#decimal",
