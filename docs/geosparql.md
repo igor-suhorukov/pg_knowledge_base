@@ -57,3 +57,33 @@ $$) AS t(metres double precision);
 - Extra coordinates and unsupported reference systems cause a SPARQL
   expression error. In a `BIND`, the variable stays unbound. There is no
   coordinate transformation, buffer, spatial index or automatic query rewrite.
+
+## Use results in PostGIS
+
+With PostGIS 3 installed, pass a GeoJSON geometry to
+[`ST_GeomFromGeoJSON`](https://postgis.net/docs/ST_GeomFromGeoJSON.html).
+Declare the SPARQL result as `text` to get the literal's value. The query
+returns `POINT(1 1)`, SRID `4326` and `true`. For a spatial join, replace
+the envelope with a geometry column in the same coordinate system.
+
+```sql
+SELECT ST_AsText(g), ST_SRID(g), ST_Within(g, ST_MakeEnvelope(0,0,2,2,4326))
+FROM (
+  SELECT ST_GeomFromGeoJSON(center_json) AS g
+  FROM kb.sparql($$
+    PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+    PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
+    SELECT (geof:asGeoJSON(geof:centroid(?zone)) AS ?center_json)
+    WHERE { BIND("POLYGON((0 0,2 0,2 2,0 2,0 0))"^^geo:wktLiteral AS ?zone) }
+  $$) AS t(center_json text)
+) AS shapes;
+```
+
+For plain CRS84 WKT, use [`ST_GeomFromText(wkt, 4326)`](https://postgis.net/docs/ST_GeomFromText.html).
+GeoSPARQL constructors can prefix WKT with
+`<http://www.opengis.net/def/crs/OGC/1.3/CRS84>`. Strip this specific
+prefix before parsing, or use the GeoJSON route above. Assigning an SRID
+does not transform coordinates.
+
+Run `psql -X -v ON_ERROR_STOP=1 -f test/postgis.sql` in a database with
+both extensions installed to check the two conversions.
