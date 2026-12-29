@@ -26,3 +26,14 @@ BEGIN
     RAISE EXCEPTION 'lost a graph';
 EXCEPTION WHEN invalid_parameter_value THEN NULL;
 END $$;
+
+SELECT kb.validate('<s> <p> "ok" .','ttl','https://example.org/'),
+       kb.validate('<urn:s> <urn:p> "ok" . broken'),
+       kb.validate('{"@id":', 'jsonld'), kb.validate('<bad>', 'rdfxml'),
+       kb.validate(''), kb.validate(NULL) IS NULL;
+DO $$
+BEGIN
+    PERFORM kb.validate('', 'bogus');
+    RAISE EXCEPTION 'unknown format accepted';
+EXCEPTION WHEN invalid_parameter_value THEN NULL;
+END $$;

@@ -7,3 +7,4 @@
 <urn:x>|<https://example.org/name>|"Ana"|
 <https://example.org/x>|<https://example.org/name>|"Ana"|
 <urn:s>|<urn:p>|"abc"|<urn:g>
+t|f|f|f|t|t

@@ -33,7 +33,7 @@ use crate::ffi::*;
 use crate::host::{Host, MappingRow};
 use crate::query::{DatasetOptions, KbQuery};
 
-const ABI_VERSION: u32 = 4;
+const ABI_VERSION: u32 = 5;
 
 static LIBRARY_VERSION: LazyLock<CString> = LazyLock::new(|| {
     CString::new(format!(
@@ -111,7 +111,7 @@ pub struct KbApi {
     pub text_trace: unsafe extern "C" fn(KbStr, i32, bool, *mut *mut c_char, *mut KbError) -> i32,
     pub memory_peak: unsafe extern "C" fn(bool) -> i64,
     pub shacl_query: unsafe extern "C" fn(*const KbHost, KbStr, *mut *mut c_char, *mut KbError) -> i32,
-    pub parse: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, *mut KbError) -> i32,
+    pub parse: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, bool, *mut KbError) -> i32,
     pub convert: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, KbStr, *mut KbError) -> i32,
 }
 

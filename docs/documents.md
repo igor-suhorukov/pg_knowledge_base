@@ -36,3 +36,16 @@ SELECT kb.convert('<x> <name> "Ana" .', 'ttl', 'rdfxml', 'https://example.org/')
 ```
 
 Formatting and blank node labels can change. N3 output uses Turtle syntax.
+
+## kb.validate
+
+`kb.validate(data text, format text DEFAULT 'turtle', base_iri text DEFAULT NULL)`
+checks RDF syntax without building result rows. Malformed RDF returns false.
+A NULL document or format returns NULL. Unknown formats and invalid base IRIs
+raise errors. Use `kb.parse` for diagnostics and [SHACL](guide.md#validate-a-catalog-before-publication)
+to check the contents of a graph against constraints.
+
+```sql
+SELECT kb.validate('<urn:s> <urn:p> "ok" .', 'nt');
+SELECT kb.validate('<s> <p> "ok" .', 'ttl', 'https://example.org/');
+```

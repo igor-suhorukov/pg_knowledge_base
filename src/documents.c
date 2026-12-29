@@ -73,7 +73,7 @@ kb_parse(PG_FUNCTION_ARGS)
 	call->write_arg = &rows;
 	call->host.parsed_quad = parsed_quad;
 	rc = kb_api()->parse(&call->host, text_arg(fcinfo, 0), text_arg(fcinfo, 1),
-						 text_arg(fcinfo, 2), &err);
+						 text_arg(fcinfo, 2), false, &err);
 	kb_call_check(call, rc, &err);
 	kb_call_finish(call);
 	return (Datum) 0;
@@ -100,4 +100,28 @@ kb_convert(PG_FUNCTION_ARGS)
 	kb_call_check(call, rc, &err);
 	kb_call_finish(call);
 	PG_RETURN_TEXT_P(cstring_to_text_with_len(out->data, out->len));
+}
+
+PG_FUNCTION_INFO_V1(kb_validate);
+
+Datum
+kb_validate(PG_FUNCTION_ARGS)
+{
+	KbCall	   *call;
+	KbError		err = {0};
+	int32		rc;
+
+	if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+		PG_RETURN_NULL();
+	call = kb_call_begin(false, "validating RDF syntax");
+	rc = kb_api()->parse(&call->host, text_arg(fcinfo, 0), text_arg(fcinfo, 1),
+						 text_arg(fcinfo, 2), true, &err);
+	/* Only malformed RDF is a negative result. Propagate configuration,
+	 * memory and cancellation errors to PostgreSQL. */
+	if (rc == KB_ERR_SYNTAX)
+		kb_api()->free_string(err.message);
+	else
+		kb_call_check(call, rc, &err);
+	kb_call_finish(call);
+	PG_RETURN_BOOL(rc == KB_OK);
 }

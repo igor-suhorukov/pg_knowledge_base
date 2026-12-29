@@ -23,6 +23,7 @@ pub unsafe extern "C" fn parse(
     data: KbStr,
     format: KbStr,
     base: KbStr,
+    validate_only: bool,
     err: *mut KbError,
 ) -> i32 {
     unsafe {
@@ -32,6 +33,9 @@ pub unsafe extern "C" fn parse(
             for quad in reader.for_slice(data.as_bytes()) {
                 host.poll()?;
                 let q = quad.map_err(|e| EngineError::syntax(e.to_string()))?;
+                if validate_only {
+                    continue;
+                }
                 let graph = match q.graph_name {
                     GraphName::DefaultGraph => None,
                     g => Some(g.to_string()),

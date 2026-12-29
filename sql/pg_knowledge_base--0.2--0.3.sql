@@ -7,3 +7,7 @@ LANGUAGE C STABLE;
 CREATE FUNCTION kb.convert(data text, format text, target text, base_iri text DEFAULT NULL)
 RETURNS text AS 'MODULE_PATHNAME', 'kb_convert'
 LANGUAGE C STABLE;
+
+CREATE FUNCTION kb.validate(data text, format text DEFAULT 'turtle', base_iri text DEFAULT NULL)
+RETURNS boolean AS 'MODULE_PATHNAME', 'kb_validate'
+LANGUAGE C STABLE;
