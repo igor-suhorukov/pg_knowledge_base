@@ -2,3 +2,7 @@
 BOB'S|299|5
 f
 OK
+t
+f
+ERROR:  The function <urn:postgres:function:upper> is not supported
+OK

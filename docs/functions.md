@@ -45,3 +45,14 @@ EXECUTE on the target function at call time. Registration never grants those
 permissions. A duplicate IRI fails. List the bindings with
 `SELECT iri, target FROM kb.sparql_functions`. Remove a binding before dropping
 its target. Registrations store function OIDs and follow renames.
+
+## kb.unregister_function
+
+`kb.unregister_function(iri text)` returns true when it removes a binding
+and false when the IRI is absent. It requires EXECUTE on the helper and
+DELETE on the registry. The underlying SQL function remains available.
+Changes to the registry are transactional.
+
+```sql
+SELECT kb.unregister_function('urn:postgres:function:price');
+```

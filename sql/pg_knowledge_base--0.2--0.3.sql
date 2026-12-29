@@ -32,3 +32,13 @@ CREATE FUNCTION kb.register_function(iri text, target regprocedure)
 RETURNS void AS 'MODULE_PATHNAME', 'kb_register_function'
 LANGUAGE C STRICT VOLATILE;
 REVOKE EXECUTE ON FUNCTION kb.register_function(text, regprocedure) FROM PUBLIC;
+
+CREATE FUNCTION kb.unregister_function(iri text) RETURNS boolean
+LANGUAGE sql STRICT VOLATILE
+BEGIN ATOMIC
+    WITH removed AS (
+        DELETE FROM kb.sparql_functions AS f WHERE f.iri = $1 RETURNING 1
+    )
+    SELECT EXISTS (SELECT FROM removed);
+END;
+REVOKE EXECUTE ON FUNCTION kb.unregister_function(text) FROM PUBLIC;

@@ -67,3 +67,17 @@ BEGIN
 EXCEPTION WHEN invalid_function_definition THEN NULL;
 END $$;
 ROLLBACK;
+
+BEGIN;
+DO $$ BEGIN
+    PERFORM kb.register_function('urn:postgres:function:upper', 'pg_catalog.upper(text)');
+END $$;
+SAVEPOINT before_removal;
+\set VERBOSITY terse
+SELECT kb.unregister_function('urn:postgres:function:upper');
+SELECT kb.unregister_function('urn:postgres:function:upper');
+SELECT * FROM kb.sparql('SELECT (BOUND(?x) AS ?v) WHERE {
+  BIND(<urn:postgres:function:upper>("ok") AS ?x) }') AS t(v boolean);
+ROLLBACK TO before_removal;
+SELECT * FROM kb.sparql('SELECT (<urn:postgres:function:upper>("ok") AS ?x) WHERE {}') AS t(x text);
+ROLLBACK;
