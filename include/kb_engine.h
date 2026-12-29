@@ -416,6 +416,7 @@ typedef struct KbApi
 	int32_t		(*parse) (const KbHost *host, KbStr data, KbStr format, KbStr base, bool validate_only, KbError *err);
 	int32_t		(*convert) (const KbHost *host, KbStr data, KbStr format, KbStr target, KbStr base, KbError *err);
 	int32_t		(*parse_results) (const KbHost *host, KbStr data, KbStr format, KbError *err);
+	int32_t		(*delimited_rows) (const KbHost *host, KbStr data, KbStr format, KbError *err);
 } KbApi;
 
 typedef const KbApi *(*kb_engine_api_fn) (uint32_t abi_version);

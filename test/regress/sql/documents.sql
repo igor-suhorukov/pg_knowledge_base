@@ -51,3 +51,19 @@ BEGIN
     RAISE EXCEPTION 'lossy CSV accepted';
 EXCEPTION WHEN syntax_error THEN NULL;
 END $$;
+
+SELECT r->>'id', r->>'title' FROM kb.delimited_rows(E'id,title\r\n007,"One, ""two"""') r;
+SELECT r->>'id', r->>'title' = E'With\nnewline'
+FROM kb.delimited_rows(E'id\ttitle\n8\t"With\nnewline"', 'tsv') r;
+DO $$
+BEGIN
+    PERFORM kb.delimited_rows(E'a,a\n1,2');
+    RAISE EXCEPTION 'duplicate header';
+EXCEPTION WHEN invalid_parameter_value THEN NULL;
+END $$;
+DO $$
+BEGIN
+    PERFORM kb.delimited_rows(E'a,b\n1,2,3');
+    RAISE EXCEPTION 'wrong width';
+EXCEPTION WHEN syntax_error THEN NULL;
+END $$;

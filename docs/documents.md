@@ -64,3 +64,17 @@ FROM kb.parse_results(
     kb.sparql_text('SELECT ?x WHERE { VALUES ?x { "hello"@en } }', 'xml'),
     'xml') AS t(row);
 ```
+
+## kb.delimited_rows
+
+`kb.delimited_rows(data text, format text DEFAULT 'csv')` returns one JSONB
+object per record. Supply a header with distinct, nonempty names. Values
+remain strings, including empty fields and numbers with leading zeroes.
+The CSV and TSV readers support double quotes, escaped quotes and embedded
+line breaks. Rows with a different field count raise a syntax error.
+
+```sql
+SELECT r->>'id', r->>'title'
+FROM kb.delimited_rows(E'id,title\n007,"One, two"') r;
+SELECT * FROM kb.delimited_rows(E'id\ttitle\n007\tBook', 'tsv');
+```

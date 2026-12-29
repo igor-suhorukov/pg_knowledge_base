@@ -193,3 +193,40 @@ kb_parse_results(PG_FUNCTION_ARGS)
 	kb_call_finish(call);
 	return (Datum) 0;
 }
+
+PG_FUNCTION_INFO_V1(kb_delimited_rows);
+
+/* The engine calls write once per record inside kb_call_guard. */
+static bool
+put_json_row(void *arg, const char *data, size_t len)
+{
+	ParsedRows *rows = arg;
+	MemoryContext old = MemoryContextSwitchTo(rows->row);
+	Datum		value = DirectFunctionCall1(jsonb_in, CStringGetDatum(pnstrdup(data, len)));
+	bool		isnull = false;
+
+	tuplestore_putvalues(rows->result->setResult, rows->result->setDesc, &value, &isnull);
+	MemoryContextSwitchTo(old);
+	MemoryContextReset(rows->row);
+	return true;
+}
+
+Datum
+kb_delimited_rows(PG_FUNCTION_ARGS)
+{
+	ParsedRows	rows;
+	KbError		err = {0};
+	KbCall	   *call;
+	int32		rc;
+
+	InitMaterializedSRF(fcinfo, MAT_SRF_USE_EXPECTED_DESC);
+	call = kb_call_begin(false, "parsing delimited records");
+	rows.result = (ReturnSetInfo *) fcinfo->resultinfo;
+	rows.row = AllocSetContextCreate(call->mcxt, "kb.delimited_rows row", ALLOCSET_SMALL_SIZES);
+	call->write_arg = &rows;
+	call->write_fn = put_json_row;
+	rc = kb_api()->delimited_rows(&call->host, text_arg(fcinfo, 0), text_arg(fcinfo, 1), &err);
+	kb_call_check(call, rc, &err);
+	kb_call_finish(call);
+	return (Datum) 0;
+}

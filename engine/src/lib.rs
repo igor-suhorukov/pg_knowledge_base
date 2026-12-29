@@ -114,6 +114,7 @@ pub struct KbApi {
     pub parse: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, bool, *mut KbError) -> i32,
     pub convert: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, KbStr, *mut KbError) -> i32,
     pub parse_results: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, *mut KbError) -> i32,
+    pub delimited_rows: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, *mut KbError) -> i32,
 }
 
 unsafe extern "C" fn kb_version() -> *const c_char {
@@ -619,6 +620,7 @@ static API: KbApi = KbApi {
     parse: document::parse,
     convert: document::convert,
     parse_results: document::parse_results,
+    delimited_rows: document::delimited_rows,
 };
 
 /// The table of entry points, for the ABI version the caller was built

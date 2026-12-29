@@ -34,6 +34,7 @@ rustc-hash = "2.1"
 form_urlencoded = "1.2"
 percent-encoding = "2.3"
 json-event-parser = "0.3"
+csv = "1.4"
 
 # panic = "unwind": every entry point catches a panic and returns it as an
 # error (src/ffi.rs), so that it never unwinds into PostgreSQL's frames.

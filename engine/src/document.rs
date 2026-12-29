@@ -120,3 +120,50 @@ pub unsafe extern "C" fn parse_results(
         })
     }
 }
+
+pub unsafe extern "C" fn delimited_rows(
+    host: *const KbHost,
+    data: KbStr,
+    format: KbStr,
+    err: *mut KbError,
+) -> i32 {
+    unsafe {
+        guard(err, || {
+            let host = Host::new(host)?;
+            let delimiter = match format.as_str()?.to_ascii_lowercase().as_str() {
+                "csv" => b',',
+                "tsv" => b'\t',
+                _ => return Err(EngineError::invalid("expected csv or tsv")),
+            };
+            let mut reader = csv::ReaderBuilder::new()
+                .delimiter(delimiter)
+                .from_reader(data.as_bytes());
+            let syntax = |e: csv::Error| EngineError::syntax(e.to_string());
+            let header = reader.headers().map_err(syntax)?.clone();
+            let mut seen = std::collections::HashSet::new();
+            if header.iter().any(|key| key.is_empty() || !seen.insert(key)) {
+                return Err(EngineError::invalid("expected distinct nonempty column names"));
+            }
+            let keys: Vec<_> = header.iter().map(crate::r2rml::json_string).collect();
+            let mut row = csv::StringRecord::new();
+            let mut json = String::new();
+            while reader.read_record(&mut row).map_err(syntax)? {
+                host.poll()?;
+                json.clear();
+                json.push('{');
+                for (key, value) in keys.iter().zip(row.iter()) {
+                    if json.len() > 1 {
+                        json.push(',');
+                    }
+                    json.push_str(key);
+                    json.push(':');
+                    json.push_str(&crate::r2rml::json_string(value));
+                }
+                json.push('}');
+                // One complete JSON object per guarded write callback.
+                host.write(json.as_bytes())?;
+            }
+            Ok(())
+        })
+    }
+}

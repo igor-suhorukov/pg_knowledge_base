@@ -15,3 +15,7 @@ LANGUAGE C STABLE;
 CREATE FUNCTION kb.parse_results(data text, format text DEFAULT 'json')
 RETURNS SETOF jsonb AS 'MODULE_PATHNAME', 'kb_parse_results'
 LANGUAGE C STRICT STABLE;
+
+CREATE FUNCTION kb.delimited_rows(data text, format text DEFAULT 'csv')
+RETURNS SETOF jsonb AS 'MODULE_PATHNAME', 'kb_delimited_rows'
+LANGUAGE C STRICT STABLE;
