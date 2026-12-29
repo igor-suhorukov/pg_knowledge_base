@@ -6,8 +6,15 @@ use super::*;
 
 #[derive(Default, Clone)]
 pub(super) struct Keys {
+    foreign: HashMap<String, Reference>,
     unique: HashMap<String, Vec<String>>,
     pub(super) not_null: FxHashSet<String>,
+}
+
+#[derive(Clone)]
+struct Reference {
+    target: String,
+    pairs: Vec<(String, String)>,
 }
 
 impl Keys {
@@ -38,6 +45,29 @@ impl Scan {
     pub(super) fn unique(&self) -> bool {
         self.keys.covers(|name| self.constants.iter().any(|(c, _)| c.name == name)
             || self.bindings.iter().any(|b| b.cols.iter().any(|c| c.name == name)))
+    }
+
+    // A referenced relation that contributes no new binding can be
+    // checked with a semijoin. Keep the actual access even for a valid
+    // FK: the caller must have privileges and see the referenced row.
+    pub(super) fn references(&self, target: &Self) -> bool {
+        if target.bindings.is_empty() || !target.constants.is_empty() {
+            return false;
+        }
+        self.keys.foreign.values().any(|fk| {
+            if target.relation() != Some(&fk.target) {
+                return false;
+            }
+            let mut linked = FxHashSet::default();
+            for b in &target.bindings {
+                let Some(a) = self.bindings.iter().find(|a| a.var == b.var && a.shape == b.shape)
+                    else { return false };
+                for (x, y) in a.cols.iter().zip(&b.cols) {
+                    linked.insert((&x.name, &y.name));
+                }
+            }
+            fk.pairs.iter().all(|(x, y)| linked.contains(&(x, y)))
+        })
     }
 
     fn same_row(&self, other: &Self) -> bool {
@@ -73,24 +103,35 @@ pub(super) fn simplify(host: &Host, scans: &mut Vec<Scan>) -> EResult<()> {
         .collect::<Vec<_>>().join(", ");
     let sql = format!(
         "WITH {locks}
-         SELECT v.i, c.oid, c.contype, a.attname
+         SELECT v.i, c.oid, c.contype, a.attname, f.i, fa.attname
          FROM (VALUES {rels}) v(i, id)
          JOIN pg_catalog.pg_class t ON t.oid = v.id
          JOIN pg_catalog.pg_constraint c ON c.conrelid = t.oid
-         CROSS JOIN LATERAL pg_catalog.unnest(c.conkey) k(num)
+         CROSS JOIN LATERAL pg_catalog.unnest(c.conkey) WITH ORDINALITY k(num, pos)
          JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.num
+         LEFT JOIN (VALUES {rels}) f(i, id) ON f.id = c.confrelid
+         LEFT JOIN pg_catalog.pg_attribute fa
+           ON fa.attrelid = f.id AND fa.attnum = c.confkey[k.pos::int]
          WHERE t.relkind = 'r' AND NOT t.relhassubclass AND NOT t.relrowsecurity
-           AND c.contype IN ('p','u','n') AND c.convalidated AND c.conenforced
+           AND c.contype IN ('p','u','n','f') AND c.convalidated AND c.conenforced
            AND NOT c.condeferrable AND NOT c.conperiod");
     let mut facts = vec![Keys::default(); names.len()];
     for row in host.sql_open(&sql, &[], 0)? {
         let row = row?;
-        let [Some(i), Some(id), Some(kind), Some(col)] = row.as_slice() else {
+        let [Some(i), Some(id), Some(kind), Some(col), target, other] = row.as_slice() else {
             return Err(EngineError::internal("missing constraint metadata"));
         };
         let keys = i.parse::<usize>().ok().and_then(|i| facts.get_mut(i))
             .ok_or_else(|| EngineError::internal("invalid relation number"))?;
-        if kind == "n" {
+        if kind == "f" {
+            if let (Some(target), Some(other)) = (target, other) {
+                let name = target.parse::<usize>().ok().and_then(|i| names.get(i))
+                    .ok_or_else(|| EngineError::internal("invalid referenced relation number"))?;
+                keys.foreign.entry(id.clone()).or_insert_with(|| Reference {
+                    target: (*name).to_owned(), pairs: Vec::new(),
+                }).pairs.push((col.clone(), other.clone()));
+            }
+        } else if kind == "n" {
             keys.not_null.insert(col.clone());
         } else {
             keys.unique.entry(id.clone()).or_default().push(col.clone());

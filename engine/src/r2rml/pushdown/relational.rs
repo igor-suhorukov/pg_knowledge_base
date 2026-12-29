@@ -236,8 +236,20 @@ impl Query {
         let mut sources = Vec::new();
         let mut conditions = Vec::new();
         let mut params = Vec::new();
-        for (i, scan) in scans.iter().enumerate() {
-            sources.push(format!("({}) AS r{i}", scan.sql));
+        // A semijoin must be correlated with a retained scan. Choose
+        // parents after their referencing scans even in cyclic schemas.
+        let mut order: Vec<_> = (0..scans.len()).collect();
+        order.sort_by_key(|&i| !scans.iter().any(|s| scans[i].references(s)));
+        let mut retained: Vec<&Scan> = Vec::new();
+        for i in order {
+            let scan = &scans[i];
+            let semi = retained.iter().any(|s| s.references(scan));
+            let start = conditions.len();
+            let source = format!("({}) AS r{i}", scan.sql);
+            if !semi {
+                sources.push(source.clone());
+                retained.push(scan);
+            }
             for (c, v) in &scan.constants {
                 params.push(v.clone());
                 let cast = if c.kind == Kind::Integer { "::bigint" } else { "" };
@@ -261,6 +273,10 @@ impl Query {
                     fields.push(Field { var: b.var.clone(), shape: b.shape.clone(), columns });
                 }
             }
+            if semi {
+                let ties = and(conditions.split_off(start));
+                conditions.push(format!("EXISTS (SELECT 1 FROM {source} WHERE {ties})"));
+            }
         }
         let mut projection = Vec::new();
         for f in &mut fields {
@@ -273,7 +289,7 @@ impl Query {
         if projection.is_empty() {
             return None;
         }
-        let distinct = if scans.iter().all(Scan::unique) { "" } else { "DISTINCT " };
+        let distinct = if retained.iter().all(|s| s.unique()) { "" } else { "DISTINCT " };
         let sql = format!("SELECT {distinct}{} FROM {} WHERE {}",
             projection.join(", "), sources.join(", "), and(conditions));
         Some(Self { sql, params, fields })
