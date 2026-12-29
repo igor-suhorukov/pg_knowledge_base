@@ -131,7 +131,10 @@ the requested graphs.
 The store counts up to 10,000 index entries before consulting PostgreSQL's
 planner (`engine/src/stats.rs`). For mappings, `sql_estimate()` plans the
 SQL for the bound terms and the corresponding `SELECT DISTINCT` queries
-without executing them. The sums can include overlapping sources, so the
+without executing them. Identical SQL and parameter lists share an estimate
+during one planning pass, up to 512 entries and 1 MiB of query and parameter
+storage. A constant map contributes at most one distinct value per source.
+The sums can include overlapping sources, so the
 engine reports them as `Precision::Inexact`. Above 256 mapping units per
 pattern it reports `Precision::Absent`, leaving the estimate to sparopt.
 For stored data, sparopt chooses the join order for property paths.
@@ -139,7 +142,7 @@ For a path with one fixed endpoint, it uses a heuristic for `p*` and
 can bound its estimate for `p+` by the distinct endpoint count.
 
 For a SERVICE produced by SQL pushdown (§4.4), sparopt uses heuristics
-for the inner pattern. The rewrite uses a Slice to cap that estimate
+for the inner pattern. The general rewrite uses a Slice to cap that estimate
 at the smallest row count PostgreSQL predicts for a core pattern with
 its restrictions. The handler executes the original SQL plan.
 `kb.statistics = off` disables the dataset estimates and the SERVICE cap.
@@ -163,7 +166,7 @@ An update is a statement of the caller's transaction (`engine/src/update.rs`): `
 | `kb.engine_library` | `$libdir/libkb_engine.so` | superuser | the engine library |
 | `kb.union_default_graph` | off | user | SPARQL's default graph is the union of every graph |
 | `kb.with_mappings` | on | user | SPARQL reads R2RML's virtual graphs beside the store |
-| `kb.r2rml_pushdown` | on | user | a basic graph pattern over the mappings, with its OPTIONALs, EXISTS and simple FILTERs, as one SQL query (§4.4); off, each pattern read apart (§4.3) |
+| `kb.r2rml_pushdown` | on | user | delegate eligible joins, groups, ordering and slices over mappings to SQL (§4.4); off, each pattern read apart (§4.3) |
 | `kb.r2rml_cache` | on | user | a backend reads the mappings other backends compiled from the files of `pg_stat_tmp/pg_knowledge_base` (§4.2); off, it compiles each itself |
 | `kb.statistics` | on | user | the optimizer's estimates of the patterns' quads, by the store and the plans of the mappings' SQL (§2.4); off, the query's shape alone |
 | `kb.load_batch` | 8192 | user | the quads one write of a load or an update carries |
@@ -339,7 +342,40 @@ The SQL runs through SPI as the querying role, read only, in the caller's snapsh
 
 ### 4.4 Basic graph patterns in one SQL query
 
-Before spareval evaluates a query, the engine cuts its basic graph patterns (`engine/src/r2rml/pushdown.rs`; `kb.r2rml_pushdown`, on by default): the triple patterns the mappings answer -- a constant predicate, terms whose columns the SQL gives as text, and no more than 20,000 of the store's quads, which go into the SQL as arrays, a parameter a column, through `unnest()` -- that share variables become one SQL query, a SERVICE of the query that the engine answers itself, and spareval evaluates the rest, and the joins with it, as before. A pattern's SQL is the UNION ALL of what its units' queries read (§4.3); a variable two patterns share is joined on the tag and the key each SELECT gives -- `I` and an IRI column's value, a blank node's mapping and label, a string's and a language string's text, an integer's and a boolean's canonical form -- with PostgreSQL's plans and indexes. A variable whose terms no key tells -- a template outside the single-integer absolute IRI case, a literal of a datatype whose lexical forms differ for one value -- keeps its pattern out. The rows' terms are made as §4.3 makes them and checked against the patterns' constants and each other, so a key only has to never miss a match.
+**Joins on typed columns.** With `kb.r2rml_pushdown` enabled, the engine
+first checks whether one basic graph pattern can be evaluated exactly in SQL
+(`engine/src/r2rml/pushdown/relational.rs`). This includes a named graph,
+a variable graph name and a single triple pattern under a supported group
+or solution modifier. Each triple pattern needs one applicable mapping
+branch and no matching stored quad. Incompatible fixed path segments can
+rule out branches. Overlapping sources use the general rewrite below.
+
+For a shared variable, matching absolute IRI templates can be compared
+component by component. Substitutions use integer or text columns outside
+the authority. A slash in every separator keeps the encoding injective.
+The engine checks bound constants by decoding and regenerating their
+terms. PostgreSQL can use ordinary indexes and choose its join algorithm.
+The engine constructs RDF terms from the result columns after the SQL runs.
+
+For plain schema-qualified tables with simple lowercase names, the
+planner reads current constraints under a relation lock. Matching every
+column of an immediate primary or unique key allows two scans to share a
+row. Validated non-null constraints remove redundant checks. A complete
+foreign key may lead to a semijoin when the referenced side adds no new
+binding. The referenced relation is still read with the caller's privileges
+and row security. The planner takes no key proofs from inherited scans,
+views or tables with row security enabled.
+
+SQL removes duplicate full bindings before grouping or projection unless
+the keys prove uniqueness. Eligible groups include counts of solutions
+or bound variables, distinct counts and extrema of homogeneous integer
+or plain text variables. Ordering uses integer or binary text order.
+A supported ordered slice moves to SQL as a whole, including its offset.
+Unsupported orders, expressions and mixed sources retain SPARQL evaluation.
+The regression suite compares bindings in both modes, including their
+order for ordered queries.
+
+**General rewrite.** Before spareval evaluates a query, the engine cuts its basic graph patterns (`engine/src/r2rml/pushdown.rs`; `kb.r2rml_pushdown`, on by default): the triple patterns the mappings answer -- a constant predicate, terms whose columns the SQL gives as text, and no more than 20,000 of the store's quads, which go into the SQL as arrays, a parameter a column, through `unnest()` -- that share variables become one SQL query, a SERVICE of the query that the engine answers itself, and spareval evaluates the rest, and the joins with it, as before. A pattern's SQL is the UNION ALL of what its units' queries read (§4.3); a variable two patterns share is joined on the tag and the key each SELECT gives -- `I` and an IRI column's value, a blank node's mapping and label, a string's and a language string's text, an integer's and a boolean's canonical form -- with PostgreSQL's plans and indexes. A variable whose terms no key tells -- a template outside the single-integer absolute IRI case, a literal of a datatype whose lexical forms differ for one value -- keeps its pattern out. The rows' terms are made as §4.3 makes them and checked against the patterns' constants and each other, so a key only has to never miss a match.
 
 Into that query go besides:
 
@@ -350,9 +386,11 @@ Into that query go besides:
 
 Before that, a BIND between two basic graph patterns is lifted over their join, as an OPTIONAL and a FILTER are, when the patterns after it neither use its variable nor bind one its expression uses: so that they meet.
 
-The query is planned without nested loops (`KB_SQL_HASH_JOINS` of `sql_open()`): the tags' and the keys' columns have no statistics, PostgreSQL's estimate of a join on them is smaller with each equality, and on a wrong one a nested loop reads a pattern's whole UNION ALL again for each row -- some 45 s of a query that a hash join, reading it once, answers in two. Its rows are deduplicated by a 128-bit hash of their variables' keys: a row that two mappings, or a mapping and the store, both make is one solution.
+The general rewrite plans its SQL without nested loops (`KB_SQL_HASH_JOINS` of `sql_open()`): the tags' and the keys' columns have no statistics, PostgreSQL's estimate of a join on them is smaller with each equality, and on a wrong one a nested loop reads a pattern's whole UNION ALL again for each row -- some 45 s of a query that a hash join, reading it once, answers in two. Its rows are deduplicated by a 128-bit hash of their variables' keys: a row that two mappings, or a mapping and the store, both make is one solution.
 
-Not pushed down: a variable predicate, a property path with both ends its own, in a GRAPH or in an OPTIONAL, a pattern of more of the store's quads, aggregates, ORDER BY and LIMIT, FILTERs but the restrictions above, the patterns of a GRAPH other than a basic graph pattern's -- spareval's, over the rows the SQL returns. Ontop rewrites a whole SPARQL query into one SQL query; this design keeps oxigraph's evaluator and the store in one dataset, and gives SQL what it answers exactly. Next: the store's quads read by the SQL itself, not as arrays; a path in an OPTIONAL with a FILTER (§8).
+In the general rewrite, spareval evaluates grouping, ordering, slices,
+unrestricted variable predicates, remaining filters and unsupported paths.
+It also combines SQL results with larger sets of stored quads.
 
 ## 5. The endpoint
 
@@ -566,7 +604,7 @@ medians were 2.98 and 8.07 ms.
 
 Left to the user:
 
-1. **R2RML pushdown beyond a pattern** (§4.4): a basic graph pattern over one logical table as one SQL query, then joins, FILTERs and aggregates, as Ontop rewrites them.
+1. **R2RML pushdown beyond a pattern** (§4.4). Extend typed joins and grouping to overlapping sources and additional FILTER expressions.
 2. **The store's density** (§3.5): after the bulk mode, narrower keys or an index access method with prefix-compressed leaves; a table access method only if those do not suffice.
 3. **SERVICE**: federated queries from the backend, through an HTTP client the engine would have to carry.
 4. **A SPARQL plan's nodes as spans** of their own, as the probe makes PostgreSQL's: an API for an extension's own spans, which the probe would have to offer.
