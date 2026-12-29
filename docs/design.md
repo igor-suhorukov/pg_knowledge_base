@@ -85,6 +85,8 @@
 | `kb.stats(exact) RETURNS jsonb`, `kb.vacuum_terms() RETURNS bigint` | the store's sizes; the dictionary's rows no quad uses any more, deleted |
 | `kb.add_mapping(name, document, base_iri, replace)`, `kb.check_mapping(name, document, base_iri)`, `kb.enable_mapping(name, enabled)`, `kb.drop_mapping(name, if_exists)` | R2RML's mappings (§4.1) |
 | `kb.direct_mapping(tables regclass[], base_iri) RETURNS text` | the W3C Direct Mapping of tables, as an R2RML document for `kb.add_mapping()` |
+| `kb.shacl_validate(shapes text, data_graph text)` | one row per [SHACL violation](guide.md#validate-a-catalog-before-publication) in a named graph or the default graph |
+| `kb.shacl_query(shapes text) RETURNS text` | the SPARQL query generated from the supplied shapes |
 | `kb.engine_version() RETURNS text` | the library's version |
 | `kb.endpoint_request() RETURNS void` | an endpoint request, as the statement the endpoint's session runs where pg_otel_probe is loaded (§2.8); elsewhere it refuses |
 
@@ -416,11 +418,27 @@ plan read 37,456 `rdf:type` triples and tested the path for each, taking
 56.77 ms.
 
 The 50,000-product run (`runs/20261224T190202-bench`) also matched all 15
-answers across the three interfaces. The [README](../README.md#a-table-access-method)
-summarizes that run. Its RocksDB measurements include the effect of
-compaction and persisted statistics. Earlier runs used the store directly
-after loading, so the standalone server's numbers reflect different
-preparation as well as different revisions.
+answers across the three interfaces. The table shows results for PostgreSQL
+19.0 and Oxigraph `9f49c798908` on 2026-12-24. Query times are medians of
+five runs after warm-up. The PostgreSQL column gives HTTP times followed by
+SQL times in parentheses. This build used local path ordering for the subtype
+query. See the next section for results with the current planner.
+
+| 3,577,116 triples | pg_knowledge_base | Oxigraph (RocksDB) |
+|---|---:|---:|
+| on disk | 1,613 MiB, 473 B/quad | 512 MiB, 150 B/triple |
+| load | 37.4 s, one transaction | 1.5 s, bulk loader |
+| after loading | 0.3 s for `VACUUM (ANALYZE)` | 1.5 s for `oxigraph optimize` |
+| bulk load (`bulk => true`) | 12.8 s, 392 B/quad | -- |
+| one product's triples | 0.44 ms (0.22 ms) | 0.51 ms |
+| products of a type and its subtypes | 2.76 ms (1.86 ms) | 782.93 ms |
+| offers grouped by vendor country | 582.52 ms (587.95 ms) | 649.46 ms |
+| reviews grouped by reviewer country | 167.43 ms (163.32 ms) | 43.81 ms |
+
+The RocksDB measurements include the effect of compaction and persisted
+statistics. Earlier runs used the store directly after loading, so the
+standalone server's numbers reflect different preparation as well as
+different revisions.
 
 ### Property path planning in `b5e679fdc61`
 
@@ -532,7 +550,7 @@ medians were 2.98 and 8.07 ms.
 - **Traces through pg_otel_probe's published API alone** (§2.8), asked for by the user: nothing of the probe changed.
 - **A reload switches the endpoint on and off**, through `kb.endpoint_listen_addresses` alone, with no setting of its own (decided by the user, 2026-10-19): the acceptor runs whenever the module is preloaded; a session switched off ends the request it serves, then closes (§2.7, §5.1, §5.2).
 - **The default build from public sources, on GitHub's runners** (asked for by the user, 2026-10-19): PostgreSQL 19's official image in place of pg_accel's, the test cases fetched from GitHub; the otel legs, which need pg_opentelemetry_probe, run only when named. The tree's text is English, which `checks` keeps.
-- **Upstream Oxigraph.** On 2026-12-24 the engine moved from the optimizer fork to upstream commit `9f49c798908`. The [build instructions](../README.md#building-and-testing) describe the eventual move to published crates and the corresponding change to the benchmark CLI build.
+- **Upstream Oxigraph.** On 2026-12-24 the engine moved from the optimizer fork to upstream commit `9f49c798908`. The [build instructions](guide.md#building-and-testing) describe the eventual move to published crates and the corresponding change to the benchmark CLI build.
 
 Left to the user:
 
