@@ -3,6 +3,8 @@
 //! representation throughout a basic graph pattern. SQL compares and
 //! deduplicates the components before Rust constructs any RDF terms.
 
+mod keys;
+
 use super::*;
 use spargebra::algebra::QueryExpression as E;
 
@@ -153,6 +155,7 @@ struct Binding {
 }
 
 struct Scan {
+    keys: keys::Keys,
     sql: String,
     bindings: Vec<Binding>,
     constants: Vec<(Column, String)>,
@@ -165,6 +168,7 @@ impl Scan {
             return None;
         }
         let mut scan = Self {
+            keys: keys::Keys::default(),
             sql: ctx.compiled.tables[ctx.unit.child].sql.clone(),
             bindings: Vec::new(),
             constants: Vec::new(),
@@ -251,7 +255,9 @@ impl Query {
                         }
                     }
                 } else {
-                    conditions.extend(columns.iter().map(|c| format!("{c} IS NOT NULL")));
+                    conditions.extend(columns.iter().zip(&b.cols)
+                        .filter(|(_, c)| !scan.keys.not_null.contains(&c.name))
+                        .map(|(c, _)| format!("{c} IS NOT NULL")));
                     fields.push(Field { var: b.var.clone(), shape: b.shape.clone(), columns });
                 }
             }
@@ -267,7 +273,8 @@ impl Query {
         if projection.is_empty() {
             return None;
         }
-        let sql = format!("SELECT DISTINCT {} FROM {} WHERE {}",
+        let distinct = if scans.iter().all(Scan::unique) { "" } else { "DISTINCT " };
+        let sql = format!("SELECT {distinct}{} FROM {} WHERE {}",
             projection.join(", "), sources.join(", "), and(conditions));
         Some(Self { sql, params, fields })
     }
@@ -335,6 +342,7 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
         }
         scans.append(&mut set);
     }
+    keys::simplify(&rewriter.host, &mut scans)?;
     let Some(query) = Query::join(&scans) else { return Ok(None) };
     let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
     *body = service(0, original);
