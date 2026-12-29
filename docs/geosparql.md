@@ -89,19 +89,27 @@ PostGIS enforces the declared subtype and SRID. Unbound variables return NULL.
 
 ### GeoJSON
 
-With PostGIS 3 installed, pass a GeoJSON geometry to
-[`ST_GeomFromGeoJSON`](https://postgis.net/docs/ST_GeomFromGeoJSON.html)
-using a `text` result column.
+Use the same column types for `geo:geoJSONLiteral`, including the result of
+`geof:asGeoJSON`. This query returns `POINT(2 3)` and a distance of zero metres.
 
 ```sql
-SELECT ST_GeomFromGeoJSON(center_json)
+SELECT ST_AsText(pt), ST_Distance(pt::geography, loc)
 FROM kb.sparql($$
   PREFIX geo: <http://www.opengis.net/ont/geosparql#>
   PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-  SELECT (geof:asGeoJSON(geof:centroid(?zone)) AS ?center_json)
-  WHERE { BIND("POLYGON((0 0,2 0,2 2,0 2,0 0))"^^geo:wktLiteral AS ?zone) }
-$$) AS t(center_json text);
+  SELECT ?pt ?loc WHERE {
+    BIND('{"type":"Point","coordinates":[2,3]}'^^geo:geoJSONLiteral AS ?pt)
+    BIND(geof:asGeoJSON("POINT(2 3)"^^geo:wktLiteral) AS ?loc)
+  }
+$$) AS t(pt geometry, loc geography(Point,4326));
 ```
+
+The caller needs EXECUTE on PostGIS
+[`ST_GeomFromGeoJSON(text)`](https://postgis.net/docs/ST_GeomFromGeoJSON.html).
+PostGIS 3 defaults to SRID 4326 for GeoJSON geometries without a CRS.
+For a Feature, extract its geometry first. Automatic conversion applies
+only to the two GeoSPARQL datatypes. Ordinary string literals still use
+the target type's standard input function.
 
 ### Integration test
 

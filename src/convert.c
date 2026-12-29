@@ -18,7 +18,7 @@
  *	interval					an xsd:duration
  *	bytea						an xsd:hexBinary or xsd:base64Binary's bytes,
  *								any other value's UTF-8
- *	PostGIS geometry, geography	GeoSPARQL WKT in CRS84
+ *	PostGIS geometry, geography	GeoSPARQL WKT and GeoJSON
  *	any other type				its input function over the lexical form
  *
  * An unbound variable is NULL.  A value the type does not take is an error,
@@ -31,10 +31,15 @@
 #include <ctype.h>
 
 #include "catalog/dependency.h"
+#include "catalog/objectaccess.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "commands/extension.h"
 #include "common/base64.h"
 #include "fmgr.h"
+#include "miscadmin.h"
+#include "parser/parse_func.h"
+#include "utils/acl.h"
 #include "utils/builtins.h"
 #include "utils/json.h"
 #include "utils/jsonb.h"
@@ -167,6 +172,44 @@ postgis_wkt(const char *value, const char *column)
 	return psprintf("SRID=4326;%s", value);
 }
 
+/* PostGIS 3's ST_GeomFromGeoJSON defaults to SRID 4326. The geometry
+ * input function alone can leave the SRID unknown, and geography's input
+ * does not accept GeoJSON. Resolve only the extension's own text overload. */
+static Datum
+postgis_geojson(KbPostgis *gis, Oid typid, int32 typmod, const char *value)
+{
+	Datum		geom;
+	Oid			out;
+	bool		varlena;
+
+	if (!OidIsValid(gis->from_geojson))
+	{
+		Oid			ext = get_extension_oid("postgis", false);
+		char	   *schema = get_namespace_name(get_extension_schema(ext));
+		List	   *name = list_make2(makeString(schema), makeString("st_geomfromgeojson"));
+		Oid			arg = TEXTOID;
+		Oid			fn = LookupFuncName(name, 1, &arg, false);
+
+		if (getExtensionOfObject(ProcedureRelationId, fn) != ext ||
+			get_func_rettype(fn) != gis->geometry)
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_FUNCTION),
+					 errmsg("expected PostGIS function ST_GeomFromGeoJSON(text)")));
+		if (object_aclcheck(ProcedureRelationId, fn, GetUserId(), ACL_EXECUTE) != ACLCHECK_OK)
+			aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_FUNCTION, "st_geomfromgeojson");
+		InvokeFunctionExecuteHook(fn);
+		gis->from_geojson = fn;
+	}
+	geom = OidFunctionCall1(gis->from_geojson, CStringGetTextDatum(value));
+	if (typid == gis->geometry && typmod < 0)
+		return geom;
+
+	/* Pass lossless HEXEWKB through the requested type's input function
+	 * to enforce geography, subtype, SRID and domain constraints. */
+	getTypeOutputInfo(gis->geometry, &out, &varlena);
+	return input(typid, typmod, OidOutputFunctionCall(out, geom));
+}
+
 static int
 hexval(char c)
 {
@@ -274,6 +317,8 @@ kb_term_datum(const KbTerm *term, Oid typid, int32 typmod, bool *isnull, const c
 	value = kb_cstring(term->value);
 	if (gis && str_eq(term->datatype, GEO "wktLiteral") && postgis_target(gis, base))
 		return input(typid, typmod, postgis_wkt(value, column));
+	if (gis && str_eq(term->datatype, GEO "geoJSONLiteral") && postgis_target(gis, base))
+		return postgis_geojson(gis, typid, typmod, value);
 	switch (base)
 	{
 		case FLOAT4OID:

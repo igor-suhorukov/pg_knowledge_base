@@ -34,7 +34,7 @@ docker run --rm --network none --user postgres --entrypoint bash \
     initdb -D "$PGDATA" -A trust -E UTF8 --locale=C.UTF-8 >/dev/null
     pg_ctl -D "$PGDATA" -o "-k /tmp -c listen_addresses= -c shared_preload_libraries=$PRELOAD" -w start
     if [ -z "$PRELOAD" ]; then
-        psql -X -v ON_ERROR_STOP=1 -c "CREATE EXTENSION pg_knowledge_base" \
+        psql -X -v ON_ERROR_STOP=1 -v kb_disposable=1 -c "CREATE EXTENSION pg_knowledge_base" \
             -c "CREATE SCHEMA spatial" -c "CREATE EXTENSION postgis SCHEMA spatial" \
             -c "SET search_path = public, spatial" -f /check.sql
     else

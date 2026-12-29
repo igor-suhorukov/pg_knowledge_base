@@ -3,3 +3,4 @@ t|t|t|t|Point|t
 2|t|f
 urn:a
 POINT(1 2)
+[2, 3]|http://www.opengis.net/ont/geosparql#geoJSONLiteral

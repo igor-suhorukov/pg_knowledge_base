@@ -55,3 +55,12 @@ SELECT * FROM kb.sparql($$
     SELECT ("POINT(1 2)"^^geo:wktLiteral AS ?g) WHERE {}
 $$) AS t(g public.geometry);
 ROLLBACK;
+
+-- The original GeoJSON lexical form and RDF metadata remain available without PostGIS.
+SELECT g::jsonb->'coordinates', doc->>'datatype'
+FROM kb.sparql($$
+    PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+    SELECT ?g (?g AS ?doc) WHERE {
+        BIND('{"type":"Point","coordinates":[2,3]}'^^geo:geoJSONLiteral AS ?g)
+    }
+$$) AS t(g text, doc jsonb);

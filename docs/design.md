@@ -114,7 +114,7 @@ A query is parsed, optimized and evaluated as oxigraph's store does it (`engine/
 | numbers, `boolean`, `date`, `time`, `timestamp`, `timestamptz` | the literal's value by the type's input function; XML Schema's `INF` and `-INF`, a date's time zone and a negative duration adapted |
 | `interval` | an `xsd:duration` |
 | `bytea` | an `xsd:hexBinary`'s or `xsd:base64Binary`'s bytes, any other value's UTF-8 |
-| PostGIS `geometry`, `geography` | [CRS84 WKT](geosparql.md#use-results-in-postgis) as SRID 4326, with the target column’s constraints |
+| PostGIS `geometry`, `geography` | [CRS84 WKT or GeoJSON](geosparql.md#use-results-in-postgis), with PostGIS enforcing the target subtype and SRID |
 | any other type | its input function over the lexical form |
 
 A value the type does not take is an error that names the column: an IRI or `"abc"` in an `int` column.

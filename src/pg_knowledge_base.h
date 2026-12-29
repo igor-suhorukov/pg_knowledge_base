@@ -168,6 +168,7 @@ typedef struct KbPostgis
 	bool		checked;
 	Oid			geometry;
 	Oid			geography;
+	Oid			from_geojson;
 } KbPostgis;
 
 extern Datum kb_term_datum(const KbTerm *term, Oid typid, int32 typmod, bool *isnull,
