@@ -74,7 +74,7 @@ fn iunreserved(c: char) -> bool {
             | 0xD0000..=0xDFFFD | 0xE1000..=0xEFFFD)
 }
 
-fn iri_safe(value: &str, out: &mut String) {
+pub(crate) fn iri_safe(value: &str, out: &mut String) {
     for c in value.chars() {
         if iunreserved(c) {
             out.push(c);

@@ -1,0 +1,63 @@
+\set ECHO none
+\pset format unaligned
+\pset tuples_only on
+BEGIN;
+SELECT kb.sparql_update('CLEAR ALL') IS NOT NULL;
+CREATE SCHEMA rel;
+CREATE TABLE rel.a(i int NOT NULL, k text NOT NULL, x int, label text);
+CREATE TABLE rel.b(i bigint, k varchar, n int);
+INSERT INTO rel.a VALUES
+ (1,'a/b',7,'first'), (2,'a/b',9,'second'), (2,'a/b',9,'second'),
+ (2,'a%2Fb',NULL,'other'), (3,'',3,'empty'), (4,'z',1,'last');
+INSERT INTO rel.b VALUES
+ (1,'a/b',1), (2,'a/b',2), (2,'a%2Fb',3), (2,NULL,4), (3,'',5), (4,'z',NULL);
+DO $$
+BEGIN
+    PERFORM kb.add_mapping('rel', $ttl$
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#a> rr:logicalTable [ rr:tableName "rel.a" ] ;
+ rr:subjectMap [ rr:template "https://ex.org/{i}/{k}" ; rr:class <urn:A> ;
+    rr:graphMap [ rr:template "https://ex.org/g/{i}" ] ] ;
+ rr:predicateObjectMap [ rr:predicate <urn:x> ; rr:objectMap [ rr:column "x" ] ] ;
+ rr:predicateObjectMap [ rr:predicate <urn:l> ; rr:objectMap [ rr:column "label" ] ] .
+<#b> rr:logicalTable [ rr:tableName "rel.b" ] ;
+ rr:subjectMap [ rr:template "https://ex.org/{i}/{k}" ;
+    rr:graphMap [ rr:template "https://ex.org/g/{i}" ] ] ;
+ rr:predicateObjectMap [ rr:predicate <urn:n> ; rr:objectMap [ rr:column "n" ] ] .
+<#c> rr:logicalTable [ rr:tableName "rel.b" ] ;
+ rr:subjectMap [ rr:template "https://ex.org/else/{i}/{k}" ;
+    rr:graphMap [ rr:template "https://ex.org/g/{i}" ] ] ;
+ rr:predicateObjectMap [ rr:predicate <urn:n> ; rr:objectMap [ rr:column "n" ] ] .
+<#d> rr:logicalTable [ rr:tableName "rel.a" ] ;
+ rr:subjectMap [ rr:template "https://ex.org/{i}-{k}" ] ;
+ rr:predicateObjectMap [ rr:predicate <urn:y> ; rr:objectMap [ rr:column "x" ] ] ;
+ rr:predicateObjectMap [ rr:predicate <urn:z> ; rr:objectMap [ rr:column "label" ] ] .
+$ttl$);
+END $$;
+CREATE FUNCTION rel.check_plan(q text, ordered boolean DEFAULT false) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    reference jsonb;
+    pushed jsonb;
+    plan text;
+BEGIN
+    PERFORM set_config('kb.r2rml_pushdown', 'off', true);
+    SELECT jsonb_agg(b ORDER BY CASE WHEN ordered THEN i END, b)
+      INTO reference FROM jsonb_array_elements(kb.sparql_json(q) #> '{results,bindings}') WITH ORDINALITY t(b,i);
+    PERFORM set_config('kb.r2rml_pushdown', 'on', true);
+    SELECT jsonb_agg(b ORDER BY CASE WHEN ordered THEN i END, b)
+      INTO pushed FROM jsonb_array_elements(kb.sparql_json(q) #> '{results,bindings}') WITH ORDINALITY t(b,i);
+    IF pushed IS DISTINCT FROM reference THEN
+        RAISE EXCEPTION 'different bindings: % <> %', pushed, reference;
+    END IF;
+    plan := kb.sparql_explain(q)::text;
+    RETURN concat(coalesce(jsonb_array_length(pushed),0), ' ',
+      CASE WHEN plan LIKE '%Service(<urn:x-pg-knowledge-base:r2rml:%' THEN 'SQL' ELSE 'local' END,
+      CASE WHEN plan LIKE '%Aggregate(%' THEN ' aggregate' END,
+      CASE WHEN plan LIKE '%Sort(%' THEN ' sort' END);
+END $$;
+SELECT rel.check_plan('SELECT * WHERE {GRAPH ?g {?s <urn:l> ?v; <urn:n> ?n}}');
+SELECT rel.check_plan('SELECT * WHERE {GRAPH <https://ex.org/g/2> {?s a <urn:A>; <urn:x> ?x}}');
+SELECT rel.check_plan('SELECT * WHERE {?s <urn:y> ?v; <urn:z> ?n}');
+SELECT rel.check_plan('SELECT * WHERE {GRAPH ?g {<https://ex.org/2/a%2Fb> <urn:l> ?l; <urn:x> ?v}}');
+SELECT rel.check_plan('SELECT * WHERE {GRAPH ?g {<https://ex.org/02/a%2Fb> <urn:l> ?l; <urn:x> ?v}}');
+ROLLBACK;

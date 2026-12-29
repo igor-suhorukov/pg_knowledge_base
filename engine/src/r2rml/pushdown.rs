@@ -42,6 +42,8 @@
 //!
 //! kb.r2rml_pushdown = off evaluates every pattern apart, as before.
 
+mod relational;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::str::FromStr;
@@ -414,7 +416,14 @@ fn restrictions(e: &spargebra::algebra::Expression, out: &mut Vec<(Variable, Res
 }
 
 /// The SQL of a part, and how its rows make the solutions
-pub struct Plan {
+pub struct Plan(Execution);
+
+enum Execution {
+    General(Rc<General>),
+    Relational(relational::Query),
+}
+
+struct General {
     sql: String,
     params: Vec<String>,
     variables: Arc<[Variable]>,
@@ -441,7 +450,7 @@ pub struct Plan {
 /// SERVICEs, and the plans of those, in the order of their numbers.  The
 /// caller gives each to spareval through handlers().
 pub fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &VirtualSet) -> EResult<Vec<Rc<Plan>>> {
-    let e = flatten(std::mem::replace(expression, QueryExpression::Bgp { patterns: Vec::new() }));
+    let mut e = flatten(std::mem::replace(expression, QueryExpression::Bgp { patterns: Vec::new() }));
     let mut rewriter = Rewriter {
         host: *host,
         vset,
@@ -450,6 +459,10 @@ pub fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &VirtualSet)
         taken: used(&e),
         fresh: 0,
     };
+    if let Some(query) = relational::rewrite(&mut e, &rewriter)? {
+        *expression = e;
+        return Ok(vec![Rc::new(Plan(Execution::Relational(query)))]);
+    }
     *expression = rewriter.expression(e)?;
     if crate::stats::enabled() {
         let caps = rewriter
@@ -2703,7 +2716,7 @@ fn plan(part: Part, host: &Host) -> EResult<Plan> {
     // rows' terms are checked
     let with = if ctes.is_empty() { String::new() } else { format!("WITH RECURSIVE {} ", ctes.join(", ")) };
     let sql = format!("{with}SELECT {} FROM {}", selects.join(", "), froms.join(" "));
-    Ok(Plan {
+    Ok(Plan(Execution::General(Rc::new(General {
         sql,
         params,
         variables: variables.into(),
@@ -2712,7 +2725,7 @@ fn plan(part: Part, host: &Host) -> EResult<Plan> {
         exists: exists_columns,
         ends,
         mappings,
-    })
+    }))))
 }
 
 /// What a path's join in the SQL of a part reads (plan())
@@ -3315,11 +3328,14 @@ impl ServiceHandler for Handler {
 
 /// The plan's SQL run, its rows made into solutions
 fn solutions(host: Host, plan: Rc<Plan>) -> EResult<QuerySolutionIter<'static>> {
-    // run once: planned for its parameters, and joined by hashes -- the keys'
-    // columns have no statistics, and a nested loop on a wrong estimate reads
-    // a pattern's UNION ALL again for each row
-    let cursor = host.sql_open(&plan.sql, &plan.params, KB_SQL_HASH_JOINS)?;
-    let variables = Arc::clone(&plan.variables);
+    let general = match &plan.0 {
+        Execution::Relational(query) => return query.solutions(host),
+        Execution::General(general) => Rc::clone(general),
+    };
+    // A nested loop on an inaccurate estimate can rescan an entire
+    // UNION ALL for each row of the outer relation.
+    let cursor = host.sql_open(&general.sql, &general.params, KB_SQL_HASH_JOINS)?;
+    let variables = Arc::clone(&general.variables);
     // a row's keys hashed to 128 bits: what tells the solutions apart for
     // the dedup, at a fifth of the keys' memory
     let mut seen: FxHashSet<u128> = FxHashSet::default();
@@ -3328,7 +3344,7 @@ fn solutions(host: Host, plan: Rc<Plan>) -> EResult<QuerySolutionIter<'static>> 
             Ok(r) => r,
             Err(e) => return Some(Err(QueryEvaluationError::Service(Box::new(e)))),
         };
-        match solution(&host, &plan, &row) {
+        match solution(&host, &general, &row) {
             Ok(Some((keys, values))) => {
                 let mut h = SipHasher24::new();
                 for k in &keys {
@@ -3349,7 +3365,7 @@ fn solutions(host: Host, plan: Rc<Plan>) -> EResult<QuerySolutionIter<'static>> 
 /// match the row's terms do not confirm is an error, the SQL's conditions for
 /// it being exact (exact()).
 #[allow(clippy::type_complexity)]
-fn solution(host: &Host, plan: &Plan, row: &[Option<String>]) -> EResult<Option<(Vec<Key>, Vec<Option<Term>>)>> {
+fn solution(host: &Host, plan: &General, row: &[Option<String>]) -> EResult<Option<(Vec<Key>, Vec<Option<Term>>)>> {
     host.poll()?;
     let mut keys: Vec<Option<Key>> = vec![None; plan.variables.len()];
     let mut values: Vec<Option<Term>> = vec![None; plan.variables.len()];
@@ -3394,7 +3410,7 @@ fn solution(host: &Host, plan: &Plan, row: &[Option<String>]) -> EResult<Option<
 /// constants and the variables bound so far, which it binds
 #[allow(clippy::too_many_arguments)]
 fn matched(
-    plan: &Plan,
+    plan: &General,
     p: &Pattern,
     b: usize,
     cols: &[(usize, usize); 4],

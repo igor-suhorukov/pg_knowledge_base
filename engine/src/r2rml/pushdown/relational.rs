@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Exact joins over injective R2RML term maps. Each variable has one
+//! representation throughout a basic graph pattern. SQL compares and
+//! deduplicates the components before Rust constructs any RDF terms.
+
+use super::*;
+use spargebra::algebra::QueryExpression as E;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Integer,
+    Text,
+}
+
+impl Kind {
+    fn of(ctx: &Context<'_>, c: ColRef) -> Option<Self> {
+        match ctx.column(c).type_oid {
+            20 | 21 | 23 => Some(Self::Integer),
+            25 | 1043 => Some(Self::Text),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Piece {
+    Fixed(String),
+    Slot(Kind),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Shape {
+    Iri(Vec<Piece>),
+    Literal(Kind),
+}
+
+impl Shape {
+    fn of(ctx: &Context<'_>, map: &CMap) -> Option<Self> {
+        match (&map.value, map.term_type) {
+            (CValue::Column(c), TermType::Literal) if map.language.is_none() && map.datatype.is_none() =>
+                Some(Self::Literal(Kind::of(ctx, *c)?)),
+            (CValue::Template(parts), TermType::Iri) => {
+                // IRI-safe encoding never emits a slash. A slash in each
+                // separator makes every capture unambiguous. Substitutions
+                // must be outside the authority and percent escapes.
+                let CPart::Text(prefix) = parts.first()? else { return None };
+                let mut pieces = Vec::new();
+                let mut sample = String::new();
+                let mut slots = 0;
+                for (i, part) in parts.iter().enumerate() {
+                    match part {
+                        CPart::Text(t) => {
+                            if i > 0 && i + 1 < parts.len() && !t.contains('/') {
+                                return None;
+                            }
+                            sample.push_str(t);
+                            pieces.push(Piece::Fixed(t.clone()));
+                        }
+                        CPart::Column(c) => {
+                            if !matches!(parts.get(i - 1), Some(CPart::Text(_)))
+                                || sample.ends_with('%') || matches!(sample.as_bytes(), [.., b'%', _])
+                            {
+                                return None;
+                            }
+                            sample.push('x');
+                            slots += 1;
+                            pieces.push(Piece::Slot(Kind::of(ctx, *c)?));
+                        }
+                    }
+                }
+                let iri = oxiri::Iri::parse(sample.as_str()).ok()?;
+                let start = iri.scheme().len() + 1 + iri.authority().map_or(0, |a| a.len() + 2);
+                if slots == 0 || !prefix.get(start..)?.contains('/') {
+                    return None;
+                }
+                Some(Self::Iri(pieces))
+            }
+            _ => None,
+        }
+    }
+
+    // The number of slashes and any segments with no substitutions
+    // are invariant. Different templates need not be disjoint.
+    fn disjoint(&self, other: &Self) -> bool {
+        fn segments(pieces: &[Piece]) -> Vec<Option<String>> {
+            let mut parts = vec![Some(String::new())];
+            for piece in pieces {
+                match piece {
+                    Piece::Slot(_) => *parts.last_mut().unwrap() = None,
+                    Piece::Fixed(s) => {
+                        let mut it = s.split('/');
+                        let first = it.next().unwrap();
+                        if let Some(Some(t)) = parts.last_mut() {
+                            t.push_str(first);
+                        }
+                        parts.extend(it.map(|s| Some(s.to_owned())));
+                    }
+                }
+            }
+            parts
+        }
+        match (self, other) {
+            (Self::Iri(a), Self::Iri(b)) => {
+                let a = segments(a);
+                let b = segments(b);
+                a.len() != b.len() || a.iter().zip(b).any(|(x, y)|
+                    matches!((x, y), (Some(l), Some(r)) if l != &r))
+            }
+            _ => false,
+        }
+    }
+
+    fn term(&self, values: &[Option<String>]) -> Option<Term> {
+        let mut values = values.iter().map(Option::as_deref);
+        Some(match self {
+            Self::Literal(Kind::Text) => Literal::from(values.next()??.to_owned()).into(),
+            Self::Literal(Kind::Integer) =>
+                Literal::new_typed_unchecked(values.next()??.to_owned(), xsd::INTEGER).into(),
+            Self::Iri(parts) => {
+                let mut iri = String::new();
+                for part in parts {
+                    match part {
+                        Piece::Fixed(t) => iri.push_str(t),
+                        Piece::Slot(_) => eval::iri_safe(values.next()??, &mut iri),
+                    }
+                }
+                NamedNode::new_unchecked(iri).into()
+            }
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Column {
+    name: String,
+    kind: Kind,
+}
+
+impl Column {
+    fn sql(&self, index: usize) -> String {
+        let col = format!("r{index}.{}", eval::quote_ident(&self.name));
+        match self.kind {
+            Kind::Integer => col,
+            Kind::Text => format!("({col}::text COLLATE pg_catalog.\"C\")"),
+        }
+    }
+}
+
+struct Binding {
+    var: Variable,
+    shape: Shape,
+    cols: Vec<Column>,
+}
+
+struct Scan {
+    sql: String,
+    bindings: Vec<Binding>,
+    constants: Vec<(Column, String)>,
+}
+
+impl Scan {
+    fn new(pattern: &Pattern, b: &Branch) -> Option<Self> {
+        let ctx = b.ctx();
+        if ctx.unit.parent.is_some() {
+            return None;
+        }
+        let mut scan = Self {
+            sql: ctx.compiled.tables[ctx.unit.child].sql.clone(),
+            bindings: Vec::new(),
+            constants: Vec::new(),
+        };
+        for role in pattern.roles() {
+            let map = b.map(role)?;
+            let pos = pattern.pos[role].as_ref()?;
+            if matches!(map.value, CValue::Constant(..)) && matches!(pos, Pos::Const(_)) {
+                // Rewriter::pattern already compared the two RDF keys.
+                continue;
+            }
+            let shape = Shape::of(&ctx, map)?;
+            let refs = map.columns();
+            let cols = refs.iter().map(|&c| Some(Column {
+                name: ctx.column(c).name.clone(),
+                kind: Kind::of(&ctx, c)?,
+            })).collect::<Option<Vec<_>>>()?;
+            match pos {
+                Pos::Var(v) => scan.bindings.push(Binding { var: v.clone(), shape, cols }),
+                Pos::Const(term) => {
+                    // A narrowing condition alone is insufficient. Check a
+                    // canonical round trip before skipping the per-row test.
+                    let Bind::Columns(bound) = ctx.bind(map, term) else { return None };
+                    if bound.len() != cols.len() {
+                        return None;
+                    }
+                    let mut values = Vec::new();
+                    for ((c, vs), expected) in bound.iter().zip(refs) {
+                        let [v] = vs.as_slice() else { return None };
+                        if *c != expected || v.contains('\0') {
+                            return None;
+                        }
+                        let (value, _) = ctx.sql_value(*c, v)?;
+                        values.push(Some(value));
+                    }
+                    if shape.term(&values).as_ref() != Some(term) {
+                        return None;
+                    }
+                    for (col, value) in cols.into_iter().zip(values) {
+                        scan.constants.push((col, value?));
+                    }
+                }
+            }
+        }
+        Some(scan)
+    }
+}
+
+#[derive(Clone)]
+struct Field {
+    var: Variable,
+    shape: Shape,
+    columns: Vec<String>,
+}
+
+pub(super) struct Query {
+    sql: String,
+    params: Vec<String>,
+    fields: Vec<Field>,
+}
+
+impl Query {
+    fn join(scans: &[Scan]) -> Option<Self> {
+        let mut fields: Vec<Field> = Vec::new();
+        let mut sources = Vec::new();
+        let mut conditions = Vec::new();
+        let mut params = Vec::new();
+        for (i, scan) in scans.iter().enumerate() {
+            sources.push(format!("({}) AS r{i}", scan.sql));
+            for (c, v) in &scan.constants {
+                params.push(v.clone());
+                let cast = if c.kind == Kind::Integer { "::bigint" } else { "" };
+                conditions.push(format!("{} = ${}{cast}", c.sql(i), params.len()));
+            }
+            for b in &scan.bindings {
+                let columns: Vec<_> = b.cols.iter().map(|c| c.sql(i)).collect();
+                if let Some(prev) = fields.iter().find(|f| f.var == b.var) {
+                    if prev.shape != b.shape {
+                        return None;
+                    }
+                    for (left, right) in prev.columns.iter().zip(columns) {
+                        if *left != right {
+                            conditions.push(format!("{left} = {right}"));
+                        }
+                    }
+                } else {
+                    conditions.extend(columns.iter().map(|c| format!("{c} IS NOT NULL")));
+                    fields.push(Field { var: b.var.clone(), shape: b.shape.clone(), columns });
+                }
+            }
+        }
+        let mut projection = Vec::new();
+        for f in &mut fields {
+            for col in &mut f.columns {
+                let alias = format!("v{}", projection.len());
+                projection.push(format!("{col} AS {alias}"));
+                *col = alias;
+            }
+        }
+        if projection.is_empty() {
+            return None;
+        }
+        let sql = format!("SELECT DISTINCT {} FROM {} WHERE {}",
+            projection.join(", "), sources.join(", "), and(conditions));
+        Some(Self { sql, params, fields })
+    }
+
+    pub(super) fn solutions(&self, host: Host) -> EResult<QuerySolutionIter<'static>> {
+        let cursor = host.sql_open(&self.sql, &self.params, 0)?;
+        let variables = self.fields.iter().map(|f| f.var.clone()).collect::<Vec<_>>();
+        let fields = self.fields.clone();
+        let iter = cursor.map(move |row| {
+            let read = || -> EResult<_> {
+                host.poll()?;
+                let row = row?;
+                let mut at = 0;
+                let mut values = Vec::new();
+                for field in &fields {
+                    let end = at + field.columns.len();
+                    let slice = row.get(at..end).ok_or_else(|| EngineError::internal("missing SQL term columns"))?;
+                    values.push(field.shape.term(slice));
+                    at = end;
+                }
+                Ok(values)
+            };
+            read().map_err(|e| QueryEvaluationError::Service(Box::new(e)))
+        });
+        Ok(QuerySolutionIter::from_tuples(variables.into(), iter))
+    }
+}
+
+pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Option<Query>> {
+    let mut body = expression;
+    while let E::Project { inner, .. } | E::Extend { inner, .. } | E::Group { inner, .. }
+        | E::Slice { inner, .. } | E::OrderBy { inner, .. } = body
+    {
+        body = inner;
+    }
+    let Some((graph, triples)) = bgp_in(body) else { return Ok(None) };
+    if triples.len() < 2 {
+        return Ok(None);
+    }
+    let mut choices = Vec::new();
+    for triple in &triples {
+        let Some(p) = rewriter.pattern(triple, graph.as_ref(), &[])? else { return Ok(None) };
+        if !p.store.is_empty() || p.branches.is_empty() || p.branches.len() > MAX_PREDICATES {
+            return Ok(None);
+        }
+        let Some(branches) = p.branches.iter().map(|b| Scan::new(&p, b)).collect::<Option<Vec<_>>>() else {
+            return Ok(None);
+        };
+        choices.push(branches);
+    }
+    let mut scans = Vec::new();
+    let mut alternatives = Vec::new();
+    for mut set in choices {
+        if set.len() == 1 {
+            scans.append(&mut set);
+        } else {
+            alternatives.push(set);
+        }
+    }
+    for mut set in alternatives {
+        set.retain(|s| !s.bindings.iter().any(|b| scans.iter().flat_map(|a| &a.bindings)
+            .any(|a| a.var == b.var && a.shape.disjoint(&b.shape))));
+        if set.len() != 1 {
+            return Ok(None);
+        }
+        scans.append(&mut set);
+    }
+    let Some(query) = Query::join(&scans) else { return Ok(None) };
+    let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
+    *body = service(0, original);
+    Ok(Some(query))
+}
