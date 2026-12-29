@@ -73,7 +73,8 @@ impl Shape {
                 }
                 let iri = oxiri::Iri::parse(sample.as_str()).ok()?;
                 let start = iri.scheme().len() + 1 + iri.authority().map_or(0, |a| a.len() + 2);
-                if slots == 0 || !prefix.get(start..)?.contains('/') {
+                let path = prefix.get(start..)?;
+                if slots == 0 || !path.contains('/') || (iri.authority().is_none() && path == "/") {
                     return None;
                 }
                 Some(Self::Iri(pieces))
@@ -140,11 +141,14 @@ struct Column {
 }
 
 impl Column {
+    // Equality uses the deterministic database default so matching
+    // btree indexes remain usable. Ordering uses binary collation on
+    // the projected text, independent of the database locale.
     fn sql(&self, index: usize) -> String {
         let col = format!("r{index}.{}", eval::quote_ident(&self.name));
         match self.kind {
             Kind::Integer => col,
-            Kind::Text => format!("({col}::text COLLATE pg_catalog.\"C\")"),
+            Kind::Text => format!("({col}::text COLLATE pg_catalog.\"default\")"),
         }
     }
 }
@@ -240,7 +244,7 @@ impl Query {
         // A semijoin must be correlated with a retained scan. Choose
         // parents after their referencing scans even in cyclic schemas.
         let mut order: Vec<_> = (0..scans.len()).collect();
-        order.sort_by_key(|&i| !scans.iter().any(|s| scans[i].references(s)));
+        order.sort_by_cached_key(|&i| !scans.iter().any(|s| scans[i].references(s)));
         let mut retained: Vec<&Scan> = Vec::new();
         for i in order {
             let scan = &scans[i];
@@ -283,7 +287,12 @@ impl Query {
         for f in &mut fields {
             for col in &mut f.columns {
                 let alias = format!("v{}", projection.len());
-                projection.push(format!("{col} AS {alias}"));
+                let order = if matches!(f.shape, Shape::Literal(Kind::Text)) {
+                    " COLLATE pg_catalog.\"C\""
+                } else {
+                    ""
+                };
+                projection.push(format!("{col}{order} AS {alias}"));
                 *col = alias;
             }
         }
@@ -471,13 +480,13 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
         e => e,
     };
     let Some((graph, triples)) = bgp_in(input) else { return Ok(None) };
-    if triples.is_empty() || (triples.len() == 1 && modifiers.is_none() && !matches!(body, E::Group { .. })) {
+    if triples.is_empty() || triples.len() > MAX_PREDICATES || (triples.len() == 1 && modifiers.is_none() && !matches!(body, E::Group { .. })) {
         return Ok(None);
     }
     let mut choices = Vec::new();
     for triple in &triples {
-        let Some(p) = rewriter.pattern(triple, graph.as_ref(), &[])? else { return Ok(None) };
-        if !p.store.is_empty() || p.branches.is_empty() || p.branches.len() > MAX_PREDICATES {
+        let Some(p) = rewriter.read_pattern(triple, graph.as_ref(), &[], false)? else { return Ok(None) };
+        if p.branches.is_empty() || p.branches.len() > MAX_PREDICATES {
             return Ok(None);
         }
         let Some(branches) = p.branches.iter().map(|b| Scan::new(&p, b)).collect::<Option<Vec<_>>>() else {

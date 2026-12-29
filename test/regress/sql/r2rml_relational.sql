@@ -60,6 +60,7 @@ SELECT rel.check_plan('SELECT * WHERE {GRAPH <https://ex.org/g/2> {?s a <urn:A>;
 SELECT rel.check_plan('SELECT * WHERE {?s <urn:y> ?v; <urn:z> ?n}');
 SELECT rel.check_plan('SELECT * WHERE {GRAPH ?g {<https://ex.org/2/a%2Fb> <urn:l> ?l; <urn:x> ?v}}');
 SELECT rel.check_plan('SELECT * WHERE {GRAPH ?g {<https://ex.org/02/a%2Fb> <urn:l> ?l; <urn:x> ?v}}');
+SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:n> ?n}}');
 DELETE FROM rel.a WHERE ctid IN (SELECT max(ctid) FROM rel.a GROUP BY i,k HAVING count(*) > 1);
 ALTER TABLE rel.a ADD PRIMARY KEY(i,k);
 ALTER TABLE rel.b ADD UNIQUE(i,k);
@@ -102,4 +103,11 @@ SELECT rel.check_plan('SELECT ?g (MIN(?x) AS ?m) WHERE {GRAPH ?g {?s <urn:x> ?x}
                         GROUP BY ?g ORDER BY DESC(?m) LIMIT 3', true);
 SELECT rel.check_plan('SELECT ?x WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?x LIMIT 0', true);
 SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?s LIMIT 2', true);
+DO $$
+BEGIN
+    PERFORM kb.load('<https://ex.org/1/a%2Fb> <urn:x> "7"^^<http://www.w3.org/2001/XMLSchema#integer> <https://ex.org/g/1> .
+                     <https://ex.org/1/a%2Fb> <urn:x> "11"^^<http://www.w3.org/2001/XMLSchema#integer> <https://ex.org/g/1> .','nq');
+END $$;
+SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) WHERE {GRAPH ?g {?s <urn:x> ?x}}');
+SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:x> ?x}}');
 ROLLBACK;

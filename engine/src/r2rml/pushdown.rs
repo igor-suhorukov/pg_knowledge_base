@@ -1663,6 +1663,16 @@ impl Rewriter<'_> {
         graph: Option<&NamedNodePattern>,
         restrict: &[(Variable, Restriction)],
     ) -> EResult<Option<Pattern>> {
+        self.read_pattern(tp, graph, restrict, true)
+    }
+
+    fn read_pattern(
+        &self,
+        tp: &TriplePattern,
+        graph: Option<&NamedNodePattern>,
+        restrict: &[(Variable, Restriction)],
+        include_store: bool,
+    ) -> EResult<Option<Pattern>> {
         // its predicates: its own, or the IRIs FILTERs restrict its variable
         // to -- ?p IN (...), ?p = <iri> -- the union of their patterns
         let (predicate, predicates): (Pos, Vec<NamedNode>) = match &tp.predicate {
@@ -1743,7 +1753,7 @@ impl Rewriter<'_> {
         for kp in &predicate_keys {
             for quad in self.host.quads(ks.as_ref(), Some(kp), ko.as_ref(), graphs)? {
                 found.push(quad?);
-                if found.len() > limit {
+                if !include_store || found.len() > limit {
                     return Ok(None);
                 }
             }
