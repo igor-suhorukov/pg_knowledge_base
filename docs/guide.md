@@ -275,21 +275,70 @@ to the caller's trace. See [tracing details](design.md#28-traces).
 
 ## Limits
 
-- Oxigraph now rejects solution modifiers such as `LIMIT` and `OFFSET` on
-  `ASK` queries. Remove a trailing `LIMIT 1` from an existence check.
-  To test whether a second solution exists, use a subquery such as
+pg_knowledge_base 0.4 uses PostgreSQL for storage and
+[Oxigraph 0.6.0-dev at `b5e679fdc61`](https://github.com/oxigraph/oxigraph/tree/b5e679fdc61eb8917ee3847b2ada13af3855766a)
+for SPARQL 1.1. The [engine build](../engine/Cargo.toml) enables `LATERAL`
+and `ADJUST`. RDF 1.2 triple terms and directional language strings are
+disabled.
+
+### SPARQL and RDF
+
+- `ASK` rejects `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT` and `OFFSET` at the
+  top level. Omit `LIMIT 1` for an existence check. To test for a second
+  match, use a subquery such as
   `ASK { { SELECT * WHERE { ?s ?p ?o } OFFSET 1 } }`.
-- The store canonicalizes supported XML Schema values. For example,
-  `"01"^^xsd:integer` becomes `1`.
-- SPARQL updates write to the RDF store. Use SQL to change mapped tables.
-  Some graph patterns, property paths, aggregates and sorts run in the
-  SPARQL engine after PostgreSQL returns the mapped rows.
-- `kb.engine_memory_limit` controls engine memory independently of `work_mem`.
-  Cancellation and memory checks can take effect only at the next row,
-  quad or callback.
-- Federated queries with `SERVICE` are unsupported.
-- The endpoint supports HTTP/1.1 with HTTP Basic authentication. Use TLS
-  to protect credentials.
+- The store canonicalizes supported XML Schema values. If you load
+  `"01"^^xsd:integer` and bind it to `?n`, `STR(?n)` returns `"1"`. Use
+  [`kb.parse()`](documents.md#kbparse) to inspect the original spelling.
+- `BNODE("a")` reuses the same blank node across solutions. Use `BNODE()`
+  for a fresh node on each call.
+- [GeoSPARQL](geosparql.md#supported-operations-and-limits) accepts
+  two-dimensional WKT and GeoJSON in CRS84. Use PostGIS in SQL for
+  coordinate transformations or spatial indexes.
+
+### Mapped data and query plans
+
+- An update's `WHERE` clause can read [R2RML](#r2rml) and [RML](rml.md)
+  data. SPARQL updates change only stored RDF. A triple remains visible
+  after `DELETE` if a mapping still produces it. Use SQL to change the
+  source rows.
+- Mapped tables enforce the caller's row-level security policies. The
+  engine refuses direct scans of `kb.quads`, `kb.terms` or `kb.graphs`
+  when row-level security applies to the caller.
+- By default, Oxigraph uses [dataset estimates](design.md#24-queries) to
+  plan joins and can use indexes for property paths with a known endpoint.
+  With `kb.r2rml_pushdown` on, PostgreSQL can
+  [execute eligible mapped joins and paths in SQL](design.md#44-basic-graph-patterns-in-one-sql-query).
+  `FROM`, `FROM NAMED`, nonempty graph arrays and `kb.union_default_graph = on`
+  disable this pushdown.
+- PostgreSQL can also evaluate `GROUP BY`, `COUNT` (including `DISTINCT`),
+  `MIN`, `MAX` and `ORDER BY` with `LIMIT` and `OFFSET` when each triple
+  pattern has one applicable mapping branch and no matching stored quads.
+  SQL pushdown for `MIN`, `MAX` and sorting requires integer or plain text
+  values. Oxigraph handles the remaining operations, including `SUM`.
+- `kb.sparql_explain()` runs the query. A plan node such as
+  `Service(<urn:x-pg-knowledge-base:r2rml:0>)` runs local SQL.
+  The extension does not support remote `SERVICE` queries.
+
+### Memory and transfers
+
+- `kb.engine_memory_limit` defaults to 1 GB per backend, independently of
+  `work_mem`. The engine checks memory and cancellation at row, quad and
+  callback boundaries. A large in-memory operation can exceed the limit
+  before the next check.
+- `kb.sparql_json()` and `kb.sparql_text()` must fit the entire result
+  into one PostgreSQL value. For large results, use `kb.sparql()` for
+  rows or the [HTTP endpoint](#the-endpoint) for streaming. Put `LIMIT`
+  inside the SPARQL `SELECT`. PostgreSQL materializes the rows from
+  `kb.sparql()` before applying an outer SQL `LIMIT`.
+- In `kb.sparql_update()`, `LOAD` accepts only server files such as
+  `<file:///data/items.ttl>` and requires `pg_read_server_files` privileges.
+  The endpoint disables `LOAD`. Upload RDF to the graph store with `PUT`
+  or `POST` instead.
+- The endpoint accepts HTTP/1.0 and HTTP/1.1 requests and sends HTTP/1.1
+  responses. Use TLS with HTTP Basic authentication. Each connection
+  serves one database and role. `kb.endpoint_max_body` limits request
+  bodies to 128 MB by default.
 
 See [implementation limits](design.md#8-limits) for details.
 
