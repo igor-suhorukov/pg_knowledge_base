@@ -2,7 +2,11 @@
 //! Basic graph patterns over R2RML's tables as one SQL query (docs/design.md
 //! §4.4).
 //!
-//! Before spareval evaluates a query, each of its basic graph patterns is
+//! For a basic graph pattern with one exact representation per variable,
+//! relational.rs delegates joins, duplicate elimination and supported
+//! solution modifiers to SQL using the original column types.
+//!
+//! Otherwise, before spareval evaluates a query, each basic graph pattern is
 //! cut: the triple patterns the mappings answer -- a constant predicate, or
 //! IRIs a FILTER restricts a variable one to, terms whose columns the SQL can
 //! give, and no more of the store's quads than STORE_ROWS, which go into the
@@ -416,14 +420,13 @@ fn restrictions(e: &spargebra::algebra::Expression, out: &mut Vec<(Variable, Res
 }
 
 /// The SQL of a part, and how its rows make the solutions
-pub struct Plan(Execution);
-
-enum Execution {
+#[derive(Clone)]
+pub(crate) enum Plan {
     General(Rc<General>),
-    Relational(relational::Query),
+    Relational(Rc<relational::Query>),
 }
 
-struct General {
+pub(crate) struct General {
     sql: String,
     params: Vec<String>,
     variables: Arc<[Variable]>,
@@ -449,7 +452,7 @@ struct General {
 /// The query with its basic graph patterns cut, the parts SQL answers made
 /// SERVICEs, and the plans of those, in the order of their numbers.  The
 /// caller gives each to spareval through handlers().
-pub fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &VirtualSet) -> EResult<Vec<Rc<Plan>>> {
+pub(crate) fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &VirtualSet) -> EResult<Vec<Plan>> {
     let mut e = flatten(std::mem::replace(expression, QueryExpression::Bgp { patterns: Vec::new() }));
     let mut rewriter = Rewriter {
         host: *host,
@@ -461,7 +464,7 @@ pub fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &VirtualSet)
     };
     if let Some(query) = relational::rewrite(&mut e, &rewriter)? {
         *expression = e;
-        return Ok(vec![Rc::new(Plan(Execution::Relational(query)))]);
+        return Ok(vec![Plan::Relational(Rc::new(query))]);
     }
     *expression = rewriter.expression(e)?;
     if crate::stats::enabled() {
@@ -472,7 +475,7 @@ pub fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &VirtualSet)
             .collect::<EResult<Vec<_>>>()?;
         cap(expression, &caps);
     }
-    rewriter.parts.into_iter().map(|(part, _)| plan(part, host).map(Rc::new)).collect()
+    rewriter.parts.into_iter().map(|(part, _)| plan(part, host)).collect()
 }
 
 /// The rows a part's SQL may give, for sparopt, which estimates a SERVICE by
@@ -602,13 +605,13 @@ fn flatten(e: QueryExpression) -> QueryExpression {
 }
 
 /// The evaluator with a handler for each plan's SERVICE
-pub fn handlers(mut evaluator: QueryEvaluator, host: &Host, plans: &[Rc<Plan>]) -> QueryEvaluator {
+pub(crate) fn handlers(mut evaluator: QueryEvaluator, host: &Host, plans: &[Plan]) -> QueryEvaluator {
     for (i, plan) in plans.iter().enumerate() {
         evaluator = evaluator.with_service_handler(
             NamedNode::new_unchecked(format!("{SERVICE_PREFIX}{i}")),
             Handler(OneThread {
                 host: *host,
-                plan: Rc::clone(plan),
+                plan: plan.clone(),
             }),
         );
     }
@@ -2726,7 +2729,7 @@ fn plan(part: Part, host: &Host) -> EResult<Plan> {
     // rows' terms are checked
     let with = if ctes.is_empty() { String::new() } else { format!("WITH RECURSIVE {} ", ctes.join(", ")) };
     let sql = format!("{with}SELECT {} FROM {}", selects.join(", "), froms.join(" "));
-    Ok(Plan(Execution::General(Rc::new(General {
+    Ok(Plan::General(Rc::new(General {
         sql,
         params,
         variables: variables.into(),
@@ -2735,7 +2738,7 @@ fn plan(part: Part, host: &Host) -> EResult<Plan> {
         exists: exists_columns,
         ends,
         mappings,
-    }))))
+    })))
 }
 
 /// What a path's join in the SQL of a part reads (plan())
@@ -3316,7 +3319,7 @@ fn and(conditions: Vec<String>) -> String {
 /// so neither the host nor the plan ever leaves it.
 struct OneThread {
     host: Host,
-    plan: Rc<Plan>,
+    plan: Plan,
 }
 
 unsafe impl Send for OneThread {}
@@ -3332,16 +3335,15 @@ impl ServiceHandler for Handler {
         _expression: &QueryExpression,
         _base_iri: Option<&oxiri::Iri<oxstr::OxString>>,
     ) -> Result<QuerySolutionIter<'static>, EngineError> {
-        solutions(self.0.host, Rc::clone(&self.0.plan))
+        match &self.0.plan {
+            Plan::Relational(query) => query.solutions(self.0.host),
+            Plan::General(plan) => solutions(self.0.host, Rc::clone(plan)),
+        }
     }
 }
 
 /// The plan's SQL run, its rows made into solutions
-fn solutions(host: Host, plan: Rc<Plan>) -> EResult<QuerySolutionIter<'static>> {
-    let general = match &plan.0 {
-        Execution::Relational(query) => return query.solutions(host),
-        Execution::General(general) => Rc::clone(general),
-    };
+fn solutions(host: Host, general: Rc<General>) -> EResult<QuerySolutionIter<'static>> {
     // A nested loop on an inaccurate estimate can rescan an entire
     // UNION ALL for each row of the outer relation.
     let cursor = host.sql_open(&general.sql, &general.params, KB_SQL_HASH_JOINS)?;

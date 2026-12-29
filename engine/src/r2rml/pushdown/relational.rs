@@ -229,7 +229,7 @@ struct Field {
     columns: Vec<String>,
 }
 
-pub(super) struct Query {
+pub(crate) struct Query {
     sql: String,
     params: Vec<String>,
     fields: Vec<Field>,
