@@ -59,3 +59,19 @@ FROM kb.mappings WHERE name = 'prices';
 SELECT * FROM kb.sparql('SELECT ?s ?name { ?s <urn:product> ?name }') AS t(s text, name text);
 DO $$ BEGIN PERFORM kb.drop_mapping('prices'); END $$;
 DROP TABLE rml_prices;
+
+CREATE TABLE stations(id integer, temperature integer);
+INSERT INTO stations VALUES (1, 18), (2, 24);
+SELECT kb.add_mapping('stations', $$
+@prefix rml: <http://semweb.mmlab.be/ns/rml#> .
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#S> rml:logicalSource [ rml:source "public.stations" ;
+                         rml:referenceFormulation rr:SQL2008 ] ;
+     rr:subjectMap [ rr:template "urn:station:{id}" ] ;
+     rr:predicateObjectMap [ rr:predicate <urn:temperature> ;
+                            rr:objectMap [ rml:reference "temperature" ] ] .
+$$) IS NOT NULL;
+SELECT * FROM kb.sparql('SELECT ?s ?t WHERE { ?s <urn:temperature> ?t } ORDER BY ?s')
+    AS t(s text, t integer);
+DO $$ BEGIN PERFORM kb.drop_mapping('stations'); END $$;
+DROP TABLE stations;

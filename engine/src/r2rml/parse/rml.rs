@@ -23,6 +23,7 @@ fn identifier(s: &str) -> EResult<String> {
 
 #[derive(Clone, Ord, PartialOrd, Eq, PartialEq)]
 enum Form {
+    Relation,
     Json,
     Xml,
     Delimited(&'static str),
@@ -56,6 +57,7 @@ impl Source {
             return Err(nonconforming("missing RML reference formulation IRI"));
         };
         let form = match form.as_str() {
+            "http://www.w3.org/ns/r2rml#SQL2008" => Form::Relation,
             "http://semweb.mmlab.be/ns/ql#JSONPath" => Form::Json,
             "http://semweb.mmlab.be/ns/ql#XPath" => Form::Xml,
             "http://semweb.mmlab.be/ns/ql#CSV" => Form::Delimited("csv"),
@@ -65,9 +67,9 @@ impl Source {
         let column = reader.string(&node, &NamedNode::new_unchecked("urn:kb:column"))?
             .unwrap_or_else(|| "data".into());
         let iterator = reader.string(&node, &iri("iterator"))?.unwrap_or_default();
-        if matches!(form, Form::Delimited(_)) {
+        if matches!(form, Form::Relation | Form::Delimited(_)) {
             if !iterator.is_empty() && iterator != "row" {
-                return Err(nonconforming("a delimited source iterates over rows"));
+                return Err(nonconforming("this source iterates over rows"));
             }
         } else if iterator.is_empty() {
             return Err(nonconforming("missing rml:iterator"));
@@ -94,6 +96,12 @@ impl Source {
             ));
         }
         let mut columns = vec!["1 AS rml_row".to_owned()];
+        if self.form == Form::Relation {
+            for (name, alias) in fields {
+                columns.push(format!("s.{} AS {alias}", identifier(name)?));
+            }
+            return Ok(format!("SELECT {} FROM {relation} AS s", columns.join(", ")));
+        }
         if let Form::Delimited(fmt) = self.form {
             for (name, alias) in fields {
                 columns.push(format!(

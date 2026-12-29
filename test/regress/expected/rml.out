@@ -12,3 +12,6 @@ t
 urn:price:5|Tea, green
 t
 urn:price:9|Coffee
+t
+urn:station:1|18
+urn:station:2|24

@@ -78,3 +78,35 @@ SELECT kb.add_mapping('prices', $$
 $$) IS NOT NULL;
 SELECT * FROM kb.sparql('SELECT ?s ?name { ?s <urn:product> ?name }') AS t(s text, name text);
 ```
+
+## Optional Parquet tables
+
+The `rr:SQL2008` formulation reads typed columns. It works with regular
+tables, views and PostgreSQL table access methods. The default build and
+installation have no dependency on Parquet, Arrow or vexec.
+
+To read Parquet, follow the [vexec_parquet installation instructions](https://github.com/igor-suhorukov/pg_vexec/tree/main/modules/vexec_parquet).
+Preload that module on the server and run `CREATE EXTENSION vexec_parquet`.
+The example uses a managed Parquet table. To read an existing dataset,
+use `USING vexec_parquet WITH (location = '/data/stations/*.parquet')`
+and omit the INSERT. PostgreSQL handles access to the files.
+
+Run `test/run.sh engine` and `test/run.sh parquet` to exercise this example
+in a separate Docker image. The optional test accepts `KB_PARQUET_IMAGE`
+to override the PostgreSQL 19 image.
+
+```sql
+CREATE TABLE stations(id integer, temperature integer) USING vexec_parquet;
+INSERT INTO stations VALUES (1, 18), (2, 24);
+SELECT kb.add_mapping('stations', $$
+@prefix rml: <http://semweb.mmlab.be/ns/rml#> .
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#S> rml:logicalSource [ rml:source "public.stations" ;
+                         rml:referenceFormulation rr:SQL2008 ] ;
+     rr:subjectMap [ rr:template "urn:station:{id}" ] ;
+     rr:predicateObjectMap [ rr:predicate <urn:temperature> ;
+                            rr:objectMap [ rml:reference "temperature" ] ] .
+$$) IS NOT NULL;
+SELECT * FROM kb.sparql('SELECT ?s ?t WHERE { ?s <urn:temperature> ?t } ORDER BY ?s')
+    AS t(s text, t integer);
+```
