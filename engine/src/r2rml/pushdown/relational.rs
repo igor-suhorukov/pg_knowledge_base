@@ -527,7 +527,34 @@ impl Modifiers {
     }
 }
 
-pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Option<Query>> {
+// Keep independent SQL subtrees when an enclosing operator stays in
+// spareval. Do not detach a named graph from its input, or cross a
+// correlated or remote evaluation boundary. Typed services have a
+// separate namespace so the general planner cannot extend their cores.
+pub(super) fn children(e: &mut E, rewriter: &Rewriter<'_>, plans: &mut Vec<Plan>) -> EResult<()> {
+    let mut visit = |child: &mut E| {
+        if let Some(q) = rewrite(child, rewriter, plans.len())? {
+            plans.push(Plan::Relational(Rc::new(q)));
+            Ok(())
+        } else {
+            children(child, rewriter, plans)
+        }
+    };
+    match e {
+        E::Join { left, right } | E::LeftJoin { left, right, .. }
+        | E::Union { left, right } | E::Minus { left, right } => {
+            visit(left)?;
+            visit(right)
+        }
+        E::Filter { inner, .. } | E::Group { inner, .. } | E::Reduced { inner }
+        | E::Slice { inner, .. } | E::Distinct { inner } => visit(inner),
+        E::Extend { inner, .. } | E::Project { inner, .. } | E::OrderBy { inner, .. } =>
+            children(inner, rewriter, plans),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>, id: usize) -> EResult<Option<Query>> {
     let modifiers = Modifiers::read(expression);
     let mut body = &mut *expression;
     let mut project = None;
@@ -579,7 +606,7 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
         return Ok(None);
     }
     let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
-    *body = service(0, original);
+    *body = service(format!("typed:{id}"), original);
     if applied {
         Modifiers::remove(expression);
     }

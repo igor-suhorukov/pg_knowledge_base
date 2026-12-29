@@ -73,7 +73,7 @@ use crate::r2rml::eval::{self, Bind, Context, GraphChoice, Row, VirtualSet};
 use crate::r2rml::model::TermType;
 use crate::terms;
 
-/// The SERVICE names of the SQL queries a query was given: this, then a number
+/// The SERVICE namespace reserved for internally planned SQL.
 pub const SERVICE_PREFIX: &str = "urn:x-pg-knowledge-base:r2rml:";
 
 /// The store's quads a pattern may match and still go to SQL, as arrays
@@ -462,10 +462,12 @@ pub(crate) fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &Virt
         taken: used(&e),
         fresh: 0,
     };
-    if let Some(query) = relational::rewrite(&mut e, &rewriter)? {
+    if let Some(query) = relational::rewrite(&mut e, &rewriter, 0)? {
         *expression = e;
         return Ok(vec![Plan::Relational(Rc::new(query))]);
     }
+    let mut typed = Vec::new();
+    relational::children(&mut e, &rewriter, &mut typed)?;
     *expression = rewriter.expression(e)?;
     if crate::stats::enabled() {
         let caps = rewriter
@@ -475,7 +477,9 @@ pub(crate) fn rewrite(expression: &mut QueryExpression, host: &Host, vset: &Virt
             .collect::<EResult<Vec<_>>>()?;
         cap(expression, &caps);
     }
-    rewriter.parts.into_iter().map(|(part, _)| plan(part, host)).collect()
+    let mut plans = rewriter.parts.into_iter().map(|(part, _)| plan(part, host)).collect::<EResult<Vec<_>>>()?;
+    plans.extend(typed);
+    Ok(plans)
 }
 
 /// The rows a part's SQL may give, for sparopt, which estimates a SERVICE by
@@ -606,9 +610,18 @@ fn flatten(e: QueryExpression) -> QueryExpression {
 
 /// The evaluator with a handler for each plan's SERVICE
 pub(crate) fn handlers(mut evaluator: QueryEvaluator, host: &Host, plans: &[Plan]) -> QueryEvaluator {
+    let mut typed = 0;
     for (i, plan) in plans.iter().enumerate() {
+        let id = match plan {
+            Plan::General(_) => i.to_string(),
+            Plan::Relational(_) => {
+                let id = format!("typed:{typed}");
+                typed += 1;
+                id
+            }
+        };
         evaluator = evaluator.with_service_handler(
-            NamedNode::new_unchecked(format!("{SERVICE_PREFIX}{i}")),
+            NamedNode::new_unchecked(format!("{SERVICE_PREFIX}{id}")),
             Handler(OneThread {
                 host: *host,
                 plan: plan.clone(),
@@ -642,7 +655,7 @@ fn service_number(e: &QueryExpression) -> Option<usize> {
 }
 
 /// SERVICE n of the rewrite, of inner
-fn service(n: usize, inner: QueryExpression) -> QueryExpression {
+fn service(n: impl std::fmt::Display, inner: QueryExpression) -> QueryExpression {
     QueryExpression::Service {
         name: NamedNodePattern::NamedNode(NamedNode::new_unchecked(format!("{SERVICE_PREFIX}{n}"))),
         inner: Box::new(inner),
