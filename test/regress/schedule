@@ -1,3 +1,4 @@
+test: upgrade
 test: store
 test: sparql
 test: update

@@ -80,10 +80,16 @@
 | `kb.load(data, format, graph, base_iri, lenient, bulk) RETURNS bigint` | a document into the store (§2.6); `bulk`, kb.quads' indexes built again around it |
 | `kb.load_file(path, format, graph, base_iri, lenient, bulk) RETURNS bigint` | a server file into the store, for roles with `pg_read_server_files` |
 | `kb.dump(format, graph, with_mappings) RETURNS text` | the store, or one graph of it, as a document; R2RML's triples too when asked |
+| `kb.parse(data, format, base_iri)` | [RDF quads](documents.md#kbparse) as text columns without writing to the store |
+| `kb.convert(data, format, target, base_iri) RETURNS text` | [convert RDF](documents.md#kbconvert) between formats |
+| `kb.validate(data, format, base_iri) RETURNS boolean` | [check RDF syntax](documents.md#kbvalidate) |
+| `kb.parse_results(data, format) RETURNS SETOF jsonb` | [SPARQL results](documents.md#kbparse_results) from JSON, XML or TSV |
+| `kb.delimited_rows(data, format) RETURNS SETOF jsonb` | [CSV or TSV records](documents.md#kbdelimited_rows) keyed by header name |
+| `kb.register_function(iri, target)`, `kb.unregister_function(iri)` | [publish or remove PostgreSQL functions](functions.md) for use in SPARQL |
 | `kb.term(key) RETURNS text`, `kb.term_key(term) RETURNS uuid` | a key's term in N-Triples' syntax; a term's key |
 | `kb.triples` | a view of the quads as N-Triples terms, the graph NULL for the default graph |
 | `kb.stats(exact) RETURNS jsonb`, `kb.vacuum_terms() RETURNS bigint` | the store's sizes; the dictionary's rows no quad uses any more, deleted |
-| `kb.add_mapping(name, document, base_iri, replace)`, `kb.check_mapping(name, document, base_iri)`, `kb.enable_mapping(name, enabled)`, `kb.drop_mapping(name, if_exists)` | R2RML's mappings (§4.1) |
+| `kb.add_mapping(name, document, base_iri, replace)`, `kb.check_mapping(name, document, base_iri)`, `kb.enable_mapping(name, enabled)`, `kb.drop_mapping(name, if_exists)` | R2RML (§4.1) and [RML sources](rml.md) |
 | `kb.direct_mapping(tables regclass[], base_iri) RETURNS text` | the W3C Direct Mapping of tables, as an R2RML document for `kb.add_mapping()` |
 | `kb.shacl_validate(shapes text, data_graph text)` | one row per [SHACL violation](guide.md#validate-a-catalog-before-publication) in a named graph or the default graph |
 | `kb.shacl_query(shapes text) RETURNS text` | the SPARQL query generated from the supplied shapes |
@@ -93,6 +99,9 @@
 `default_graphs` and `named_graphs` are the protocol's `default-graph-uri` and `named-graph-uri`, and replace the query's own dataset, as at oxigraph's server; `using_graphs` and `using_named_graphs` are `using-graph-uri` and `using-named-graph-uri`.
 
 ### 2.4 Queries
+
+The shared evaluator also provides [GeoSPARQL](geosparql.md). Its geometry
+library uses a single-thread Rayon pool on the current backend thread.
 
 A query is parsed, optimized and evaluated as oxigraph's store does it (`engine/src/query.rs`), over the dataset of §3.2, lazily: `kb.sparql()` takes the solutions a row at a time into the function's tuplestore; `kb.sparql_json()` and `kb.sparql_text()` serialize them by sparesults and oxrdfio into one value, at most 1 GB.
 
@@ -514,7 +523,8 @@ medians were 2.98 and 8.07 ms.
 | `fetch`, `engine` | cargo's fetch, in the builder's container with the network: the crates, and oxigraph's repository at the commit with its submodules (625 MB in cargo's cache, once), `engine/Cargo.lock` taken into the tree when cargo resolves it again; then the engine library built offline from the lockfile as it is (`--locked`) into `~/.cache/pg_accel/pg_knowledge_base/engine/lib`. `engine`, `enginetest` and `oxigraph` fetch first when the cache lacks what the manifest and the lockfile name | passes, no warnings |
 | `enginetest` | Rust unit tests for keys, mappings, SQL pushdown and traces | 14 of 14 |
 | `checks` | the ABI's two declarations agree (`checks/abi.py`), and no file of the tree has Cyrillic text | passes |
-| `suite` | PostgreSQL regression tests in `test/regress`, followed by `test/nopreload` on a server restarted without preloading the extension | 10 of 10, then 1 of 1 |
+| `suite` | PostgreSQL regression tests including the upgrade from 0.1 through 0.2 to 0.3, followed by `test/nopreload` on a server restarted without preloading the extension | 15 of 15, then 1 of 1 |
+| `parquet` | Optional [vexec_parquet integration](rml.md#optional-parquet-tables) on PostgreSQL 19 | passes |
 | `r2rml` | the W3C RDB2RDF test cases, Ontop's copy at its pinned commit fetched from GitHub, each in a database of its own, the graphs compared by isomorphism (rdflib) | 95 of 95 |
 | `sparql` | SPARQL 1.0 and 1.1 tests at the rdf-tests commit pinned by Oxigraph. The [conformance report](sparql-conformance.md) covers an earlier revision with one fewer CSV case. | 990 pass, 0 fail, 11 differ as expected, 7 skipped |
 | `endpoint` | the endpoint from a local and a remote client: the protocol, the graph store, a second database's paths, logins by `pg_hba.conf` line, TLS, sessions, cancels, terminations, switched off and on by reloads -- an idle connection closed, a request being served ended whole, a list of bad syntax refused, an address that cannot be listened on -- then the limits' settings, then the server started with the endpoint off and switched on by a reload | 97 of 97, then 8 of 8, then 4 of 4 |

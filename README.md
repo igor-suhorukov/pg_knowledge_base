@@ -9,6 +9,7 @@ to run or keep in sync.
 
 - **Skip nightly exports.** [R2RML mappings](docs/guide.md#r2rml) expose live
   rows as RDF and respect PostgreSQL permissions and row-level security.
+  [RML](docs/rml.md) also reads JSON, XML, CSV, TSV and optional Parquet tables.
 - **Avoid partial writes.** Commit or roll back SQL changes and SPARQL updates
   to stored RDF together. Back up both with `pg_dump`.
 - **Catch errors before publishing.** [SHACL validation](docs/guide.md#validate-a-catalog-before-publication)
@@ -69,6 +70,8 @@ The next query picks up the new contacts without reloading the graph.
 
 [Install from source](docs/guide.md#install-from-source) ·
 [User guide](docs/guide.md) · [SQL reference](docs/design.md#23-the-sql-functions) ·
+[Parse and convert RDF](docs/documents.md) · [SQL functions in SPARQL](docs/functions.md) ·
+[GeoSPARQL and PostGIS](docs/geosparql.md) ·
 [Benchmarks](docs/design.md#6-measurements) · [Test results](docs/design.md#7-tests-and-containers) ·
 [Limitations](docs/guide.md#limits)
 
