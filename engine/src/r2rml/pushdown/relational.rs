@@ -3,6 +3,7 @@
 //! representation throughout a basic graph pattern. SQL compares and
 //! deduplicates the components before Rust constructs any RDF terms.
 
+mod conditions;
 mod keys;
 
 use super::*;
@@ -224,6 +225,7 @@ impl Scan {
 
 #[derive(Clone)]
 struct Field {
+    nullable: bool,
     var: Variable,
     shape: Shape,
     columns: Vec<String>,
@@ -236,7 +238,7 @@ pub(crate) struct Query {
 }
 
 impl Query {
-    fn join(scans: &[Scan]) -> Option<Self> {
+    fn join(scans: &[Scan], base: usize) -> Option<Self> {
         let mut fields: Vec<Field> = Vec::new();
         let mut sources = Vec::new();
         let mut conditions = Vec::new();
@@ -258,7 +260,7 @@ impl Query {
             for (c, v) in &scan.constants {
                 params.push(v.clone());
                 let cast = if c.kind == Kind::Integer { "::bigint" } else { "" };
-                conditions.push(format!("{} = ${}{cast}", c.sql(i), params.len()));
+                conditions.push(format!("{} = ${}{cast}", c.sql(i), base + params.len()));
             }
             for b in &scan.bindings {
                 let columns: Vec<_> = b.cols.iter().map(|c| c.sql(i)).collect();
@@ -275,7 +277,7 @@ impl Query {
                     conditions.extend(columns.iter().zip(&b.cols)
                         .filter(|(_, c)| !scan.keys.not_null.contains(&c.name))
                         .map(|(c, _)| format!("{c} IS NOT NULL")));
-                    fields.push(Field { var: b.var.clone(), shape: b.shape.clone(), columns });
+                    fields.push(Field { nullable: false, var: b.var.clone(), shape: b.shape.clone(), columns });
                 }
             }
             if semi {
@@ -336,9 +338,9 @@ impl Query {
             format!(" GROUP BY {}", projection.join(", "))
         };
         for (var, aggregate) in aggregates {
-            let (expr, shape) = match aggregate {
-                Aggregate::CountSolutions { .. } =>
-                    ("pg_catalog.count(*)".to_owned(), Shape::Literal(Kind::Integer)),
+            let (expr, shape, nullable) = match aggregate {
+                Aggregate::CountSolutions { distinct: false } =>
+                    ("pg_catalog.count(*)".to_owned(), Shape::Literal(Kind::Integer), false),
                 Aggregate::FunctionCall { name, expr: Expression::Variable(v), distinct, scalarvals }
                     if scalarvals.is_empty() =>
                 {
@@ -350,7 +352,7 @@ impl Query {
                         } else {
                             "pg_catalog.count(*)".to_owned()
                         };
-                        (count, Shape::Literal(Kind::Integer))
+                        (count, Shape::Literal(Kind::Integer), false)
                     } else if matches!(f.shape, Shape::Literal(_)) {
                         let op = if *name == sparql::AGG_MIN {
                             "min"
@@ -359,7 +361,7 @@ impl Query {
                         } else {
                             return None;
                         };
-                        (format!("pg_catalog.{op}({arg})"), f.shape.clone())
+                        (format!("pg_catalog.{op}({arg})"), f.shape.clone(), true)
                     } else {
                         return None;
                     }
@@ -368,7 +370,7 @@ impl Query {
             };
             let alias = format!("a{}", fields.len());
             projection.push(format!("{expr} AS {alias}"));
-            fields.push(Field { var: var.clone(), shape, columns: vec![alias] });
+            fields.push(Field { nullable, var: var.clone(), shape, columns: vec![alias] });
         }
         if projection.is_empty() {
             return None;
@@ -496,7 +498,7 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
     }
     if let E::Distinct { inner } = body {
         let E::Project { variables, inner: input } = inner.as_ref() else { return Ok(None) };
-        if !matches!(input.as_ref(), E::Graph { .. } | E::Bgp { .. } | E::OrderBy { .. }) {
+        if !matches!(input.as_ref(), E::Graph { .. } | E::Bgp { .. } | E::OrderBy { .. } | E::Join { .. } | E::Filter { .. }) {
             return Ok(None);
         }
         ordered = matches!(input.as_ref(), E::OrderBy { .. });
@@ -512,13 +514,66 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
         E::Group { inner, .. } => inner.as_ref(),
         e => e,
     };
-    let Some((graph, triples)) = bgp_in(input) else { return Ok(None) };
-    if triples.is_empty() || triples.len() > MAX_PREDICATES || (triples.len() == 1 && project.is_none() && modifiers.is_none() && !matches!(body, E::Group { .. })) {
+    let single = bgp_in(input).is_some_and(|(_, triples)| triples.len() == 1);
+    if single && project.is_none() && modifiers.is_none() && !matches!(body, E::Group { .. }) {
         return Ok(None);
     }
+    let Some(query) = build(input, None, rewriter, 0)? else { return Ok(None) };
+    let mut query = if let E::Group { variables, aggregates, .. } = &*body {
+        let Some(grouped) = query.group(variables, aggregates) else { return Ok(None) };
+        grouped
+    } else {
+        query
+    };
+    if let Some(variables) = &project {
+        if query.distinct(variables).is_none() {
+            return Ok(None);
+        }
+    }
+    let applied = modifiers.is_some_and(|m| m.apply(&mut query));
+    if !applied && project.is_some() && ordered {
+        return Ok(None);
+    }
+    if !applied && project.is_none() && single && !matches!(body, E::Group { .. }) {
+        return Ok(None);
+    }
+    let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
+    *body = service(0, original);
+    if applied {
+        Modifiers::remove(expression);
+    }
+    if project.is_some() {
+        let mut node = expression;
+        if let E::Slice { inner, .. } = node {
+            node = inner;
+        }
+        if let E::Distinct { inner } = node {
+            *node = std::mem::replace(inner.as_mut(), E::Bgp { patterns: Vec::new() });
+        }
+    }
+    Ok(Some(query))
+}
+
+fn build(e: &E, graph: Option<&NamedNodePattern>, rewriter: &Rewriter<'_>, base: usize) -> EResult<Option<Query>> {
+    let triples = match e {
+        E::Graph { name, inner } if graph.is_none() => return build(inner, Some(name), rewriter, base),
+        E::Filter { inner, expr } => {
+            return Ok(build(inner, graph, rewriter, base)?.and_then(|q| q.filter(expr, base)));
+        }
+        E::Join { left, right } => {
+            let (input, variables, bindings) = match (left.as_ref(), right.as_ref()) {
+                (E::Values { variables, bindings }, other) | (other, E::Values { variables, bindings }) =>
+                    (other, variables, bindings),
+                _ => return Ok(None),
+            };
+            return Ok(build(input, graph, rewriter, base)?.and_then(|q| q.values(variables, bindings, base)));
+        }
+        E::Bgp { patterns } if !patterns.is_empty() && patterns.len() <= MAX_PREDICATES => patterns,
+        _ => return Ok(None),
+    };
     let mut choices = Vec::new();
-    for triple in &triples {
-        let Some(p) = rewriter.read_pattern(triple, graph.as_ref(), &[], false)? else { return Ok(None) };
+    for triple in triples {
+        let Some(p) = rewriter.read_pattern(triple, graph, &[], false)? else { return Ok(None) };
         if p.branches.is_empty() || p.branches.len() > MAX_PREDICATES {
             return Ok(None);
         }
@@ -545,38 +600,5 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
         scans.append(&mut set);
     }
     keys::simplify(&rewriter.host, &mut scans)?;
-    let Some(query) = Query::join(&scans) else { return Ok(None) };
-    let mut query = if let E::Group { variables, aggregates, .. } = &*body {
-        let Some(grouped) = query.group(variables, aggregates) else { return Ok(None) };
-        grouped
-    } else {
-        query
-    };
-    if let Some(variables) = &project {
-        if query.distinct(variables).is_none() {
-            return Ok(None);
-        }
-    }
-    let applied = modifiers.is_some_and(|m| m.apply(&mut query));
-    if !applied && project.is_some() && ordered {
-        return Ok(None);
-    }
-    if !applied && project.is_none() && triples.len() == 1 && !matches!(body, E::Group { .. }) {
-        return Ok(None);
-    }
-    let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
-    *body = service(0, original);
-    if applied {
-        Modifiers::remove(expression);
-    }
-    if project.is_some() {
-        let mut node = expression;
-        if let E::Slice { inner, .. } = node {
-            node = inner;
-        }
-        if let E::Distinct { inner } = node {
-            *node = std::mem::replace(inner.as_mut(), E::Bgp { patterns: Vec::new() });
-        }
-    }
-    Ok(Some(query))
+    Ok(Query::join(&scans, base))
 }

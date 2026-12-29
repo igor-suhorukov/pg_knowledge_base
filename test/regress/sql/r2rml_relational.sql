@@ -106,6 +106,13 @@ SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?s LI
 SELECT rel.check_plan('SELECT DISTINCT ?g WHERE {GRAPH ?g {?s <urn:l> ?l}}');
 SELECT rel.check_plan('SELECT DISTINCT ?s WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:n> ?n}}');
 SELECT rel.check_plan('SELECT DISTINCT ?x WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?x LIMIT 2 OFFSET 1', true);
+SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:x> ?x FILTER(?l = "first")}}');
+SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:x> ?x} FILTER(2 < ?x && ?x IN (3,7,7))}');
+SELECT rel.check_plan('SELECT ?x WHERE {GRAPH ?g {?s <urn:x> ?x} FILTER(?s IN (<https://ex.org/1/a%2Fb>))}');
+SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:x> ?x}
+                        VALUES (?x ?l) {(7 "first") (7 "first") (3 "last")}}');
+SELECT rel.check_plan('SELECT (COUNT(*) AS ?n) WHERE {GRAPH ?g {?s <urn:x> ?x} VALUES ?x {7 7}}');
+SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:x> ?x} VALUES ?x {UNDEF 7}}');
 DO $$
 BEGIN
     PERFORM kb.load('<https://ex.org/1/a%2Fb> <urn:x> "7"^^<http://www.w3.org/2001/XMLSchema#integer> <https://ex.org/g/1> .
