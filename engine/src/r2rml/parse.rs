@@ -12,6 +12,8 @@ use oxrdfio::{RdfFormat, RdfParser};
 use crate::error::{EResult, EngineError};
 use crate::r2rml::model::*;
 
+mod rml;
+
 pub const RR: &str = "http://www.w3.org/ns/r2rml#";
 
 fn rr(local: &str) -> NamedNode {
@@ -101,7 +103,10 @@ impl Reader<'_> {
     /// its term type, language and datatype.
     fn term_map(&self, node: &NamedOrBlankNode, role: Role) -> EResult<TermMap> {
         let constant = self.at_most_one(node, &rr("constant"))?;
-        let column = self.string(node, &rr("column"))?;
+        let column = match (self.string(node, &rr("column"))?, self.string(node, &rml::iri("reference"))?) {
+            (Some(_), Some(_)) => return Err(nonconforming("both rr:column and rml:reference")),
+            (column, reference) => column.or(reference),
+        };
         let template = self.string(node, &rr("template"))?;
         let value = match (constant, column, template) {
             (Some(c), None, None) => TermMapValue::Constant(c),
@@ -333,11 +338,55 @@ fn unresolved_terms(graph: &Graph) -> EResult<()> {
     Ok(())
 }
 
+fn logical_table(reader: &Reader<'_>, id: &NamedOrBlankNode, name: &str) -> EResult<LogicalTable> {
+    let tables = reader.values(id, &rr("logicalTable"));
+    if tables.len() != 1 {
+        return Err(nonconforming(format!(
+            "the triples map {name} has {} logical tables, not one",
+            tables.len()
+        )));
+    }
+    let table_node = Reader::resource(tables.into_iter().next().unwrap_or_else(|| unreachable!()), "rr:logicalTable")?;
+    let table = match (
+        reader.string(&table_node, &rr("tableName"))?,
+        reader.string(&table_node, &rr("sqlQuery"))?,
+    ) {
+        (Some(t), None) => LogicalTable::Table(t),
+        (None, Some(q)) => {
+            for version in reader.values(&table_node, &rr("sqlVersion")) {
+                let known = match &version {
+                    Term::NamedNode(n) => n
+                        .as_str()
+                        .strip_prefix(RR)
+                        .is_some_and(|l| SQL_VERSIONS.contains(&l)),
+                    _ => false,
+                };
+                if !known {
+                    return Err(nonconforming(format!("an unknown rr:sqlVersion {version}")));
+                }
+            }
+            LogicalTable::Query(q)
+        }
+        (None, None) => {
+            return Err(nonconforming(format!(
+                "the logical table of {name} has neither rr:tableName nor rr:sqlQuery"
+            )));
+        }
+        (Some(_), Some(_)) => {
+            return Err(nonconforming(format!(
+                "the logical table of {name} has both rr:tableName and rr:sqlQuery"
+            )));
+        }
+    };
+    Ok(table)
+}
+
 pub fn read_mapping(graph: &Graph) -> EResult<Mapping> {
     let reader = Reader { graph };
     // a triples map is a resource with a logical table, typed or not
     let mut ids: Vec<NamedOrBlankNode> = graph
         .triples_for_predicate(&rr("logicalTable"))
+        .chain(graph.triples_for_predicate(&rml::iri("logicalSource")))
         .map(|t| t.subject)
         .collect();
     for typed in graph.subjects_for_predicate_object(&rdf::TYPE, &rr("TriplesMap").into()) {
@@ -353,49 +402,16 @@ pub fn read_mapping(graph: &Graph) -> EResult<Mapping> {
     let index: HashMap<NamedOrBlankNode, usize> =
         ids.iter().enumerate().map(|(i, id)| (id.clone(), i)).collect();
 
+    let mut sources = Vec::with_capacity(ids.len());
     let mut triples_maps = Vec::with_capacity(ids.len());
     for id in &ids {
         let name = node_text(id);
-        // the logical table
-        let tables = reader.values(id, &rr("logicalTable"));
-        if tables.len() != 1 {
-            return Err(nonconforming(format!(
-                "the triples map {name} has {} logical tables, not one",
-                tables.len()
-            )));
-        }
-        let table_node = Reader::resource(tables.into_iter().next().unwrap_or_else(|| unreachable!()), "rr:logicalTable")?;
-        let table = match (
-            reader.string(&table_node, &rr("tableName"))?,
-            reader.string(&table_node, &rr("sqlQuery"))?,
-        ) {
-            (Some(t), None) => LogicalTable::Table(t),
-            (None, Some(q)) => {
-                for version in reader.values(&table_node, &rr("sqlVersion")) {
-                    let known = match &version {
-                        Term::NamedNode(n) => n
-                            .as_str()
-                            .strip_prefix(RR)
-                            .is_some_and(|l| SQL_VERSIONS.contains(&l)),
-                        _ => false,
-                    };
-                    if !known {
-                        return Err(nonconforming(format!("an unknown rr:sqlVersion {version}")));
-                    }
-                }
-                LogicalTable::Query(q)
-            }
-            (None, None) => {
-                return Err(nonconforming(format!(
-                    "the logical table of {name} has neither rr:tableName nor rr:sqlQuery"
-                )));
-            }
-            (Some(_), Some(_)) => {
-                return Err(nonconforming(format!(
-                    "the logical table of {name} has both rr:tableName and rr:sqlQuery"
-                )));
-            }
+        let source = rml::Source::read(&reader, id)?;
+        let table = match &source {
+            Some(src) => LogicalTable::Table(src.relation.clone()),
+            None => logical_table(&reader, id, &name)?,
         };
+        sources.push(source);
 
         // the subject map
         let mut subjects = Vec::new();
@@ -492,6 +508,8 @@ pub fn read_mapping(graph: &Graph) -> EResult<Mapping> {
             predicate_object_maps,
         });
     }
+
+    rml::project(&mut triples_maps, &sources)?;
 
     // a referencing object map without a join condition reads its parent's
     // subject over its own rows: the two logical tables must be one

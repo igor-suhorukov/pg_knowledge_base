@@ -88,6 +88,8 @@ JOIN kb.sparql('SELECT ?name ?age WHERE { ?p <http://xmlns.com/foaf/0.1/name> ?n
 
 ## R2RML
 
+See [RML sources](rml.md) to query documents stored in PostgreSQL.
+
 Use an R2RML mapping to query a table as RDF. Here PostgreSQL holds names
 and salaries in `emp`. The RDF store holds only the relationship between
 the employees. The query reads both sources in the same snapshot.

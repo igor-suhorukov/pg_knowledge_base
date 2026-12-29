@@ -9,3 +9,4 @@ test: bulk
 test: replication
 test: shacl
 test: documents
+test: rml
