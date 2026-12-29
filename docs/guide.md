@@ -23,10 +23,12 @@ make PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config install-engine \
 
 Run `CREATE EXTENSION` as a superuser in each database that needs it.
 To upgrade from 0.1 or 0.2, install both matching libraries, restart any
-server preloading the extension, reconnect and
-run `ALTER EXTENSION pg_knowledge_base UPDATE TO '0.3'`.
+server preloading the extension and reconnect. The 0.3 to 0.4 update only
+adds SQL functions. After installing the extension files, run
+`ALTER EXTENSION pg_knowledge_base UPDATE TO '0.4'` in each database.
 
-See [document functions](documents.md) for working with RDF without loading it.
+See [document functions](documents.md) to process RDF without loading it or
+[extract values from XML columns](documents.md#kbxpath_value).
 See [registered PostgreSQL functions](functions.md) for custom SPARQL expressions.
 See [GeoSPARQL](geosparql.md) for WKT and GeoJSON queries.
 

@@ -85,6 +85,7 @@
 | `kb.validate(data, format, base_iri) RETURNS boolean` | [check RDF syntax](documents.md#kbvalidate) |
 | `kb.parse_results(data, format) RETURNS SETOF jsonb` | [SPARQL results](documents.md#kbparse_results) from JSON, XML or TSV |
 | `kb.delimited_rows(data, format) RETURNS SETOF jsonb` | [CSV or TSV records](documents.md#kbdelimited_rows) keyed by header name |
+| `kb.xpath_value(data, path [, namespaces]) RETURNS text` | [first XPath result](documents.md#kbxpath_value) from an XML or text column |
 | `kb.register_function(iri, target)`, `kb.unregister_function(iri)` | [publish or remove PostgreSQL functions](functions.md) for use in SPARQL |
 | `kb.term(key) RETURNS text`, `kb.term_key(term) RETURNS uuid` | a key's term in N-Triples' syntax; a term's key |
 | `kb.triples` | a view of the quads as N-Triples terms, the graph NULL for the default graph |
@@ -562,7 +563,7 @@ medians were 2.98 and 8.07 ms.
 | `fetch`, `engine` | cargo's fetch, in the builder's container with the network: the crates, and oxigraph's repository at the commit with its submodules (625 MB in cargo's cache, once), `engine/Cargo.lock` taken into the tree when cargo resolves it again; then the engine library built offline from the lockfile as it is (`--locked`) into `~/.cache/pg_accel/pg_knowledge_base/engine/lib`. `engine`, `enginetest` and `oxigraph` fetch first when the cache lacks what the manifest and the lockfile name | passes, no warnings |
 | `enginetest` | Rust unit tests for keys, mappings, SQL pushdown and traces | 14 of 14 |
 | `checks` | the ABI's two declarations agree (`checks/abi.py`), and no file of the tree has Cyrillic text | passes |
-| `suite` | PostgreSQL regression tests including the upgrade from 0.1 through 0.2 to 0.3, followed by `test/nopreload` on a server restarted without preloading the extension | 15 of 15, then 1 of 1 |
+| `suite` | PostgreSQL regression tests including the upgrade from 0.1 through 0.2 and 0.3 to 0.4, followed by `test/nopreload` on a server restarted without preloading the extension | 16 of 16, then 1 of 1 |
 | `postgis` | Optional [PostGIS integration](geosparql.md#integration-test) on PostgreSQL 19 | passes |
 | `parquet` | Optional [vexec_parquet integration](rml.md#optional-parquet-tables) on PostgreSQL 19 | passes |
 | `r2rml` | the W3C RDB2RDF test cases, Ontop's copy at its pinned commit fetched from GitHub, each in a database of its own, the graphs compared by isomorphism (rdflib) | 95 of 95 |

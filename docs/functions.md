@@ -66,16 +66,14 @@ as `UCASE`, `SUBSTR`, `CONTAINS`, `REGEX` and `REPLACE`. For example,
 does not evaluate XQuery documents, FLWOR expressions or arbitrary
 functions in the `http://www.w3.org/2005/xpath-functions#` namespace.
 
-To extract a single value from an XML literal, register a wrapper around
-[PostgreSQL XPath 1.0](https://www.postgresql.org/docs/19/functions-xml.html).
-For repeated elements, use [RML with XMLTABLE](rml.md#xpath).
+Use [`kb.xpath_value`](documents.md#kbxpath_value) directly in SQL.
+To make it available in SPARQL, an administrator can register its two-text
+overload once per database. Upgrading preserves any existing binding. If
+the IRI already points to a custom wrapper, unregister it first to switch
+to the extension function.
 
 ```sql
-CREATE FUNCTION public.xpath_value(text, text) RETURNS text
-LANGUAGE sql STABLE STRICT AS $$
-    SELECT (xpath($2, $1::xml))[1]::text
-$$;
-SELECT kb.register_function('urn:postgres:function:xpath_value', 'public.xpath_value(text,text)');
+SELECT kb.register_function('urn:postgres:function:xpath_value', 'kb.xpath_value(text,text)');
 
 SELECT * FROM kb.sparql($$
     PREFIX pg: <urn:postgres:function:>
@@ -84,6 +82,6 @@ SELECT * FROM kb.sparql($$
 $$) AS t(price numeric);
 ```
 
-This wrapper returns the first match serialized as XML. The example selects
+The function returns the first match serialized as XML. The example selects
 a text node and PostgreSQL reads its value as the number 25. An empty match
 leaves `?price` unbound.

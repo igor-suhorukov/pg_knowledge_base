@@ -17,4 +17,9 @@ DO $$ BEGIN
 END $$;
 SELECT * FROM kb.sparql('SELECT (<urn:postgres:function:upper>(?x) AS ?label)
                          WHERE { <urn:before> <urn:name> ?x }') AS t(label text);
+ALTER EXTENSION pg_knowledge_base UPDATE TO '0.4';
+SELECT extversion, kb.xpath_value('<doc id="7"/>', '/doc/@id')
+FROM pg_extension WHERE extname = 'pg_knowledge_base';
+SELECT * FROM kb.sparql('SELECT (<urn:postgres:function:upper>(?x) AS ?label)
+                         WHERE { <urn:before> <urn:name> ?x }') AS t(label text);
 ROLLBACK;

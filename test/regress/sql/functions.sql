@@ -83,12 +83,8 @@ SELECT * FROM kb.sparql('SELECT (<urn:postgres:function:upper>("ok") AS ?x) WHER
 ROLLBACK;
 
 BEGIN;
-CREATE FUNCTION public.xpath_value(text, text) RETURNS text
-LANGUAGE sql STABLE STRICT AS $$
-    SELECT (xpath($2, $1::xml))[1]::text
-$$;
 DO $$ BEGIN
-    PERFORM kb.register_function('urn:postgres:function:xpath_value', 'public.xpath_value(text,text)');
+    PERFORM kb.register_function('urn:postgres:function:xpath_value', 'kb.xpath_value(text,text)');
 END $$;
 SELECT * FROM kb.sparql($$
     PREFIX pg: <urn:postgres:function:>

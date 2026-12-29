@@ -67,3 +67,41 @@ BEGIN
     RAISE EXCEPTION 'wrong width';
 EXCEPTION WHEN syntax_error THEN NULL;
 END $$;
+
+-- XPath directly over XML and text columns, without a mapping or SPARQL binding.
+BEGIN;
+CREATE TEMP TABLE incoming(id integer, payload xml, raw text);
+INSERT INTO incoming VALUES
+    (1, '<book id="b1"><price>25</price><price>30</price></book>', '<book id="b1"/>'),
+    (2, '<book id="b2"/>', NULL);
+CREATE ROLE kb_xml_reader;
+GRANT USAGE ON SCHEMA kb TO kb_xml_reader;
+GRANT SELECT ON incoming TO kb_xml_reader;
+SET LOCAL ROLE kb_xml_reader;
+SELECT id, kb.xpath_value(payload, '/book/@id'),
+       kb.xpath_value(payload, '/book/price/text()')::numeric,
+       kb.xpath_value(payload, 'count(/book/price)'),
+       kb.xpath_value(raw, '/book/@id')
+FROM incoming ORDER BY id;
+RESET ROLE;
+SELECT kb.xpath_value('<b xmlns="urn:books"><p>42</p></b>'::xml,
+                      '/b:b/b:p/text()', ARRAY[['b','urn:books']]),
+       kb.xpath_value('<b xmlns="urn:books" id="7"/>',
+                      '/b:b/@id', ARRAY[['b','urn:books']]);
+SELECT kb.xpath_value('<b>A &amp; B</b>', '/b/text()'),
+       kb.xpath_value('<a><b>1</b></a>', '/a/b'),
+       kb.xpath_value('<a/>', NULL) IS NULL,
+       kb.xpath_value(NULL::xml, '/a') IS NULL;
+DO $$
+BEGIN
+    PERFORM kb.xpath_value('<broken>', '/a');
+    RAISE EXCEPTION 'invalid XML accepted';
+EXCEPTION WHEN invalid_xml_document THEN NULL;
+END $$;
+DO $$
+BEGIN
+    PERFORM kb.xpath_value('<a/>', '/a[');
+    RAISE EXCEPTION 'invalid XPath accepted';
+EXCEPTION WHEN invalid_argument_for_xquery THEN NULL;
+END $$;
+ROLLBACK;
