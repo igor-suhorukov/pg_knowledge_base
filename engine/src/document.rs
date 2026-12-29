@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Document operations independent of the PostgreSQL store and term dictionary.
 
-use oxrdf::GraphName;
+use oxrdf::{GraphName, Literal, Term};
+use sparesults::{QueryResultsParser, SliceQueryResultsParserOutput};
+use crate::query::kb_term;
 use oxrdfio::{RdfParser, RdfSerializer};
 use std::io::Write;
 
@@ -77,6 +79,43 @@ pub unsafe extern "C" fn convert(
             }
             writer.finish()?;
             out.flush()?;
+            Ok(())
+        })
+    }
+}
+
+pub unsafe extern "C" fn parse_results(
+    host: *const KbHost,
+    data: KbStr,
+    format: KbStr,
+    err: *mut KbError,
+) -> i32 {
+    unsafe {
+        guard(err, || {
+            let host = Host::new(host)?;
+            let format = crate::format::require_results_format(format.as_str()?)?;
+            let reader = QueryResultsParser::from_format(format);
+            let syntax = |e: sparesults::QueryResultsSyntaxError| EngineError::syntax(e.to_string());
+            match reader.for_slice(data.as_bytes()).map_err(syntax)? {
+                SliceQueryResultsParserOutput::Boolean(value) => {
+                    let term = Term::Literal(Literal::from(value));
+                    host.parsed_solution(&[KbStr::from_str("result")], &[kb_term(Some(&term))])?;
+                }
+                SliceQueryResultsParserOutput::Solutions(rows) => {
+                    let mut names = Vec::new();
+                    let mut terms = Vec::new();
+                    for row in rows {
+                        let row = row.map_err(syntax)?;
+                        names.clear();
+                        terms.clear();
+                        for (var, term) in row.iter() {
+                            names.push(KbStr::from_str(var.as_str()));
+                            terms.push(kb_term(Some(term)));
+                        }
+                        host.parsed_solution(&names, &terms)?;
+                    }
+                }
+            }
             Ok(())
         })
     }

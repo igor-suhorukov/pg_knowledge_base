@@ -11,3 +11,7 @@ LANGUAGE C STABLE;
 CREATE FUNCTION kb.validate(data text, format text DEFAULT 'turtle', base_iri text DEFAULT NULL)
 RETURNS boolean AS 'MODULE_PATHNAME', 'kb_validate'
 LANGUAGE C STABLE;
+
+CREATE FUNCTION kb.parse_results(data text, format text DEFAULT 'json')
+RETURNS SETOF jsonb AS 'MODULE_PATHNAME', 'kb_parse_results'
+LANGUAGE C STRICT STABLE;

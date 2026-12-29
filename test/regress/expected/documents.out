@@ -8,3 +8,8 @@
 <https://example.org/x>|<https://example.org/name>|"Ana"|
 <urn:s>|<urn:p>|"abc"|<urn:g>
 t|f|f|f|t|t
+json|hi|en|f|uri
+tsv|hi|en|f|uri
+xml|hi|en|f|uri
+false
+{}

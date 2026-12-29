@@ -5,6 +5,8 @@
 #include "funcapi.h"
 #include "varatt.h"
 #include "utils/builtins.h"
+#include "utils/json.h"
+#include "utils/jsonb.h"
 #include "utils/memutils.h"
 #include "utils/tuplestore.h"
 
@@ -124,4 +126,70 @@ kb_validate(PG_FUNCTION_ARGS)
 		kb_call_check(call, rc, &err);
 	kb_call_finish(call);
 	PG_RETURN_BOOL(rc == KB_OK);
+}
+
+PG_FUNCTION_INFO_V1(kb_parse_results);
+
+typedef struct ParsedSolution
+{
+	int32		n;
+	const KbStr *names;
+	const KbTerm *terms;
+} ParsedSolution;
+
+static void
+put_solution(KbCall *call, void *arg)
+{
+	ParsedSolution *solution = arg;
+	ParsedRows *rows = call->write_arg;
+	MemoryContext old = MemoryContextSwitchTo(rows->row);
+	StringInfoData json;
+	Datum		value;
+	bool		isnull = false;
+
+	initStringInfo(&json);
+	appendStringInfoChar(&json, '{');
+	for (int i = 0; i < solution->n; i++)
+	{
+		KbStr		name = solution->names[i];
+
+		if (i)
+			appendStringInfoChar(&json, ',');
+		escape_json_with_len(&json, name.ptr, name.len);
+		appendStringInfoChar(&json, ':');
+		appendStringInfoString(&json, kb_term_json(&solution->terms[i]));
+	}
+	appendStringInfoChar(&json, '}');
+	value = DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data));
+	tuplestore_putvalues(rows->result->setResult, rows->result->setDesc, &value, &isnull);
+	MemoryContextSwitchTo(old);
+	MemoryContextReset(rows->row);
+}
+
+static int32
+parsed_solution(void *ctx, int32 n, const KbStr *names, const KbTerm *terms)
+{
+	ParsedSolution solution = {n, names, terms};
+
+	return kb_call_guard(ctx, put_solution, &solution);
+}
+
+Datum
+kb_parse_results(PG_FUNCTION_ARGS)
+{
+	ParsedRows	rows;
+	KbError		err = {0};
+	KbCall	   *call;
+	int32		rc;
+
+	InitMaterializedSRF(fcinfo, MAT_SRF_USE_EXPECTED_DESC);
+	call = kb_call_begin(false, "parsing SPARQL results");
+	rows.result = (ReturnSetInfo *) fcinfo->resultinfo;
+	rows.row = AllocSetContextCreate(call->mcxt, "kb.parse_results row", ALLOCSET_SMALL_SIZES);
+	call->write_arg = &rows;
+	call->host.parsed_solution = parsed_solution;
+	rc = kb_api()->parse_results(&call->host, text_arg(fcinfo, 0), text_arg(fcinfo, 1), &err);
+	kb_call_check(call, rc, &err);
+	kb_call_finish(call);
+	return (Datum) 0;
 }

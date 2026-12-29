@@ -37,3 +37,17 @@ BEGIN
     RAISE EXCEPTION 'unknown format accepted';
 EXCEPTION WHEN invalid_parameter_value THEN NULL;
 END $$;
+
+SELECT fmt, b->'x'->>'value', b->'x'->>'xml:lang', b ? 'absent', b->'u'->>'type'
+FROM (VALUES ('xml'), ('tsv'), ('json')) f(fmt),
+LATERAL kb.parse_results(kb.sparql_text(
+    'SELECT ?x ?absent ?u WHERE { VALUES (?x ?u) { ("hi"@en <urn:1>) } }', fmt), fmt) b
+ORDER BY fmt;
+SELECT b->'result'->>'value' FROM kb.parse_results('{"head":{},"boolean":false}') b;
+SELECT b FROM kb.parse_results('{"head":{"vars":[]},"results":{"bindings":[{}]}}') b;
+DO $$
+BEGIN
+    PERFORM kb.parse_results('x','csv');
+    RAISE EXCEPTION 'lossy CSV accepted';
+EXCEPTION WHEN syntax_error THEN NULL;
+END $$;

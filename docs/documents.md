@@ -49,3 +49,18 @@ to check the contents of a graph against constraints.
 SELECT kb.validate('<urn:s> <urn:p> "ok" .', 'nt');
 SELECT kb.validate('<s> <p> "ok" .', 'ttl', 'https://example.org/');
 ```
+
+## kb.parse_results
+
+`kb.parse_results(data text, format text DEFAULT 'json')` reads SPARQL
+Results JSON, XML or TSV into a set of JSONB objects. Each SELECT row maps
+bound variable names to SPARQL JSON terms. An unbound variable has no key.
+ASK produces one row with a boolean RDF literal under `result`. CSV lacks
+the term information required to reconstruct a binding and raises an error.
+
+```sql
+SELECT row->'x'->>'value' AS label, row->'x'->>'xml:lang' AS language
+FROM kb.parse_results(
+    kb.sparql_text('SELECT ?x WHERE { VALUES ?x { "hello"@en } }', 'xml'),
+    'xml') AS t(row);
+```

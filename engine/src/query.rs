@@ -116,7 +116,7 @@ const NONE_TERM: KbTerm = KbTerm {
     lang: KbStr::EMPTY,
 };
 
-fn kb_term(term: Option<&Term>) -> KbTerm {
+pub(crate) fn kb_term(term: Option<&Term>) -> KbTerm {
     match term {
         None => NONE_TERM,
         Some(Term::NamedNode(n)) => KbTerm {

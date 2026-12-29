@@ -316,6 +316,14 @@ impl Host {
         ok(unsafe { f(self.raw.ctx, data.as_ptr().cast::<c_char>(), data.len()) })
     }
 
+    pub fn parsed_solution(&self, names: &[KbStr], terms: &[KbTerm]) -> EResult<()> {
+        let emit = self.raw.parsed_solution.ok_or_else(|| missing("results output"))?;
+        if names.len() != terms.len() {
+            return Err(EngineError::internal("invalid result width"));
+        }
+        ok(unsafe { emit(self.raw.ctx, names.len() as i32, names.as_ptr(), terms.as_ptr()) })
+    }
+
     pub fn parsed_quad(&self, terms: &[KbStr; 4]) -> EResult<()> {
         let emit = self.raw.parsed_quad.ok_or_else(|| missing("quad output"))?;
         ok(unsafe { emit(self.raw.ctx, terms.as_ptr()) })
