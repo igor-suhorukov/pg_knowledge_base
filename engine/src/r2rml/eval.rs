@@ -16,6 +16,7 @@
 //! that cannot be derived -- a template whose separators a value may hold --
 //! is left out, never guessed.
 
+use std::cell::RefCell;
 use std::iter::{empty, once};
 use std::rc::Rc;
 use std::str::FromStr;
@@ -23,7 +24,7 @@ use std::str::FromStr;
 use oxrdf::{BlankNode, Literal, NamedNode, Term};
 use oxsdatatypes::{Date, DateTime, Decimal, Double, Time};
 use percent_encoding::percent_decode_str;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use spareval::InternalQuad;
 
 use crate::error::{EResult, EngineError};
@@ -774,8 +775,18 @@ struct Task {
     choice: GraphChoice,
 }
 
+// Several different triple templates can generate the same SQL. Reuse
+// its estimate only within the current planning pass and for exactly the
+// same parameters. Bound both the number of entries and their text.
+#[derive(Default)]
+struct Estimates {
+    rows: FxHashMap<(String, Vec<String>), f64>,
+    bytes: usize,
+}
+
 pub struct VirtualSet {
     pub mappings: Vec<Rc<Compiled>>,
+    estimates: RefCell<Estimates>,
 }
 
 /// The units of a pattern the plans of whose SQL an estimate asks for, at
@@ -784,6 +795,30 @@ pub struct VirtualSet {
 const ESTIMATED_UNITS: usize = 256;
 
 impl VirtualSet {
+    pub(super) fn new(mappings: Vec<Rc<Compiled>>) -> Self {
+        Self { mappings, estimates: RefCell::default() }
+    }
+
+    pub(crate) fn finish_planning(&self) {
+        self.estimates.take();
+    }
+
+    fn estimate(&self, host: &Host, query: Query) -> EResult<f64> {
+        let key = (query.sql, query.params);
+        if let Some(&rows) = self.estimates.borrow().rows.get(&key) {
+            return Ok(rows);
+        }
+        let rows = host.sql_estimate(&key.0, &key.1)?;
+        let mut estimates = self.estimates.borrow_mut();
+        let bytes = key.0.capacity() + key.1.capacity() * std::mem::size_of::<String>()
+            + key.1.iter().map(String::capacity).sum::<usize>();
+        if estimates.rows.len() < 512 && estimates.bytes + bytes <= 1024 * 1024 {
+            estimates.bytes += bytes;
+            estimates.rows.insert(key, rows);
+        }
+        Ok(rows)
+    }
+
     fn tasks(&self, predicate: Option<&Tk>, graph_name: Option<Option<&Tk>>) -> Vec<Task> {
         self.candidates(predicate.map(|p| &p.key), graph_name.map(|g| g.map(|g| &g.key)))
             .into_iter()
@@ -822,7 +857,7 @@ impl VirtualSet {
             let bind_refs: Vec<&Bind> = binds.iter().collect();
             let not_null = [&ctx.unit.subject, &ctx.unit.predicate, &ctx.unit.object];
             if let Some(query) = build_query(&ctx, &bind_refs, &task.maps(), &not_null, None, false) {
-                rows += host.sql_estimate(&query.sql, &query.params)?;
+                rows += self.estimate(host, query)?;
             }
         }
         Ok(Some(rows))
@@ -851,10 +886,13 @@ impl VirtualSet {
             let Some(all) = build_query(&ctx, &bind_refs, &task.maps(), &not_null, None, false) else {
                 continue;
             };
-            triples += host.sql_estimate(&all.sql, &all.params)?;
+            let rows = self.estimate(host, all)?;
+            triples += rows;
             for (map, sum) in [(&ctx.unit.subject, &mut subjects), (&ctx.unit.object, &mut objects)] {
-                if let Some(q) = build_query(&ctx, &bind_refs, &[map], &not_null, None, true) {
-                    *sum += host.sql_estimate(&q.sql, &q.params)?;
+                if map.constant_key().is_some() {
+                    *sum += rows.min(1.0);
+                } else if let Some(q) = build_query(&ctx, &bind_refs, &[map], &not_null, None, true) {
+                    *sum += self.estimate(host, q)?;
                 }
             }
         }
@@ -893,7 +931,7 @@ impl VirtualSet {
                         continue;
                     };
                     if planned.insert(query.sql.clone()) {
-                        most = most.max(host.sql_estimate(&query.sql, &query.params)?);
+                        most = most.max(self.estimate(host, query)?);
                     }
                 }
             }

@@ -77,6 +77,9 @@ impl KbDataset {
 
     pub fn finish_planning(&self) -> EResult<()> {
         self.0.estimates.take();
+        if let Some(v) = &self.0.virt {
+            v.set().finish_planning();
+        }
         match self.0.estimate_error.get() {
             Some(e) => Err(e.clone()),
             None => Ok(()),

@@ -275,7 +275,7 @@ pub fn virtual_graphs(host: &Host) -> EResult<Option<Rc<VirtualGraphs>>> {
             .retain(|name, _| listed.iter().any(|(n, _)| n == name))
     });
     Ok(Some(Rc::new(VirtualGraphs {
-        set: VirtualSet { mappings },
+        set: VirtualSet::new(mappings),
     })))
 }
 
