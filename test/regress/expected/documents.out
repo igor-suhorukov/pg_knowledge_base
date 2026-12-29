@@ -4,3 +4,6 @@
 2
 0
 0
+<urn:x>|<https://example.org/name>|"Ana"|
+<https://example.org/x>|<https://example.org/name>|"Ana"|
+<urn:s>|<urn:p>|"abc"|<urn:g>

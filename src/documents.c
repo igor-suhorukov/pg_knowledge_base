@@ -78,3 +78,26 @@ kb_parse(PG_FUNCTION_ARGS)
 	kb_call_finish(call);
 	return (Datum) 0;
 }
+
+PG_FUNCTION_INFO_V1(kb_convert);
+
+Datum
+kb_convert(PG_FUNCTION_ARGS)
+{
+	KbCall	   *call;
+	KbError		err = {0};
+	StringInfo	out;
+	int32		rc;
+
+	if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
+		PG_RETURN_NULL();
+
+	out = makeStringInfo();
+	call = kb_call_begin(false, "converting an RDF document");
+	call->out = out;
+	rc = kb_api()->convert(&call->host, text_arg(fcinfo, 0), text_arg(fcinfo, 1),
+						   text_arg(fcinfo, 2), text_arg(fcinfo, 3), &err);
+	kb_call_check(call, rc, &err);
+	kb_call_finish(call);
+	PG_RETURN_TEXT_P(cstring_to_text_with_len(out->data, out->len));
+}

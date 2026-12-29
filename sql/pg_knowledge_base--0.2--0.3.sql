@@ -3,3 +3,7 @@ CREATE FUNCTION kb.parse(data text, format text DEFAULT 'turtle', base_iri text 
 RETURNS TABLE(subject text, predicate text, object text, graph text)
 AS 'MODULE_PATHNAME', 'kb_parse'
 LANGUAGE C STABLE;
+
+CREATE FUNCTION kb.convert(data text, format text, target text, base_iri text DEFAULT NULL)
+RETURNS text AS 'MODULE_PATHNAME', 'kb_convert'
+LANGUAGE C STABLE;

@@ -14,3 +14,15 @@ BEGIN
     RAISE EXCEPTION 'invalid input accepted';
 EXCEPTION WHEN syntax_error THEN NULL;
 END $$;
+
+SELECT * FROM kb.parse(kb.convert('{"@id":"urn:x","https://example.org/name":"Ana"}',
+                                  'jsonld','turtle'));
+SELECT * FROM kb.parse(kb.convert(kb.convert('<x> <name> "Ana" .', 'ttl','rdfxml',
+                          'https://example.org/'), 'rdfxml','jsonld'), 'jsonld');
+SELECT * FROM kb.parse(kb.convert('<urn:g> { <urn:s> <urn:p> "abc" }', 'trig', 'nq'), 'nq');
+DO $$
+BEGIN
+    PERFORM kb.convert('<urn:g> { <urn:s> <urn:p> 1 }','trig','nt');
+    RAISE EXCEPTION 'lost a graph';
+EXCEPTION WHEN invalid_parameter_value THEN NULL;
+END $$;

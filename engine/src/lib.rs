@@ -112,6 +112,7 @@ pub struct KbApi {
     pub memory_peak: unsafe extern "C" fn(bool) -> i64,
     pub shacl_query: unsafe extern "C" fn(*const KbHost, KbStr, *mut *mut c_char, *mut KbError) -> i32,
     pub parse: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, *mut KbError) -> i32,
+    pub convert: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, KbStr, *mut KbError) -> i32,
 }
 
 unsafe extern "C" fn kb_version() -> *const c_char {
@@ -615,6 +616,7 @@ static API: KbApi = KbApi {
     memory_peak: kb_memory_peak,
     shacl_query: kb_shacl_query,
     parse: document::parse,
+    convert: document::convert,
 };
 
 /// The table of entry points, for the ABI version the caller was built

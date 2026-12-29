@@ -413,6 +413,7 @@ typedef struct KbApi
 	int64_t		(*memory_peak) (bool reset);
 	int32_t		(*shacl_query) (const KbHost *host, KbStr shapes, char **query, KbError *err);
 	int32_t		(*parse) (const KbHost *host, KbStr data, KbStr format, KbStr base, KbError *err);
+	int32_t		(*convert) (const KbHost *host, KbStr data, KbStr format, KbStr target, KbStr base, KbError *err);
 } KbApi;
 
 typedef const KbApi *(*kb_engine_api_fn) (uint32_t abi_version);
