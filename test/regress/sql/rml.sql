@@ -23,3 +23,21 @@ SELECT * FROM kb.sparql('SELECT ?label WHERE { <urn:item:1> <urn:rml:title> ?lab
 SELECT count(*) FROM kb.triples WHERE predicate = '<urn:rml:title>';
 DO $$ BEGIN PERFORM kb.drop_mapping('items'); END $$;
 DROP TABLE rml_feed;
+
+CREATE TABLE rml_orders(data xml);
+INSERT INTO rml_orders VALUES
+ ('<orders><o id="7"><item>Pen &amp; ink</item></o><o id="9"><item>Desk</item></o></orders>');
+SELECT kb.add_mapping('orders', $$
+@prefix rml: <http://semweb.mmlab.be/ns/rml#> .
+@prefix ql: <http://semweb.mmlab.be/ns/ql#> .
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#O> rml:logicalSource [ rml:source "rml_orders" ;
+  rml:referenceFormulation ql:XPath ; rml:iterator "/orders/o" ] ;
+  rr:subjectMap [ rr:template "urn:order:{@id}" ] ;
+  rr:predicateObjectMap [ rr:predicate <urn:ordered> ;
+                         rr:objectMap [ rml:reference "item/text()" ] ] .
+$$) IS NOT NULL;
+SELECT * FROM kb.sparql('SELECT ?s ?item WHERE { ?s <urn:ordered> ?item } ORDER BY ?s')
+    AS t(s text, item text);
+DO $$ BEGIN PERFORM kb.drop_mapping('orders'); END $$;
+DROP TABLE rml_orders;

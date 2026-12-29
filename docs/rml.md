@@ -33,3 +33,28 @@ $$);
 SELECT * FROM kb.sparql('SELECT ?s ?label WHERE { ?s <urn:rml:title> ?label }')
     AS t(s text, label text);
 ```
+
+## XPath
+
+Use `ql:XPath` for XML documents. PostgreSQL XMLTABLE applies the iterator
+to each document. An XPath reference may target an attribute, text or
+a child element. Select at most one value per reference. For repeating
+elements, select the elements themselves in the iterator.
+
+```sql
+CREATE TABLE rml_orders(data xml);
+INSERT INTO rml_orders VALUES
+ ('<orders><o id="7"><item>Pen &amp; ink</item></o><o id="9"><item>Desk</item></o></orders>');
+SELECT kb.add_mapping('orders', $$
+@prefix rml: <http://semweb.mmlab.be/ns/rml#> .
+@prefix ql: <http://semweb.mmlab.be/ns/ql#> .
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#O> rml:logicalSource [ rml:source "rml_orders" ;
+  rml:referenceFormulation ql:XPath ; rml:iterator "/orders/o" ] ;
+  rr:subjectMap [ rr:template "urn:order:{@id}" ] ;
+  rr:predicateObjectMap [ rr:predicate <urn:ordered> ;
+                         rr:objectMap [ rml:reference "item/text()" ] ] .
+$$) IS NOT NULL;
+SELECT * FROM kb.sparql('SELECT ?s ?item WHERE { ?s <urn:ordered> ?item } ORDER BY ?s')
+    AS t(s text, item text);
+```

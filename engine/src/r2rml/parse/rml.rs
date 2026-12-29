@@ -22,7 +22,14 @@ fn identifier(s: &str) -> EResult<String> {
 }
 
 #[derive(Clone, Ord, PartialOrd, Eq, PartialEq)]
+enum Form {
+    Json,
+    Xml,
+}
+
+#[derive(Clone, Ord, PartialOrd, Eq, PartialEq)]
 pub(super) struct Source {
+    form: Form,
     pub relation: String,
     column: String,
     iterator: String,
@@ -47,9 +54,11 @@ impl Source {
         let Some(Term::NamedNode(form)) = reader.at_most_one(&node, &iri("referenceFormulation"))? else {
             return Err(nonconforming("missing RML reference formulation IRI"));
         };
-        if form.as_str() != "http://semweb.mmlab.be/ns/ql#JSONPath" {
-            return Err(nonconforming(format!("unsupported RML formulation {form}")));
-        }
+        let form = match form.as_str() {
+            "http://semweb.mmlab.be/ns/ql#JSONPath" => Form::Json,
+            "http://semweb.mmlab.be/ns/ql#XPath" => Form::Xml,
+            _ => return Err(nonconforming(format!("unsupported RML formulation {form}"))),
+        };
         let column = reader.string(&node, &NamedNode::new_unchecked("urn:kb:column"))?
             .unwrap_or_else(|| "data".into());
         let iterator = reader.string(&node, &iri("iterator"))?
@@ -58,13 +67,24 @@ impl Source {
         if iterator.contains('\0') {
             return Err(nonconforming("NUL in rml:iterator"));
         }
-        Ok(Some(Self { relation, column: identifier(&column)?, iterator }))
+        Ok(Some(Self { form, relation, column: identifier(&column)?, iterator }))
     }
 
     fn sql(&self, fields: &Fields) -> EResult<String> {
         let relation = &self.relation;
         let column = &self.column;
         let iterator = literal(&self.iterator);
+        if self.form == Form::Xml {
+            let mut columns = vec!["rml_row FOR ORDINALITY".to_owned()];
+            for (name, alias) in fields {
+                columns.push(format!("{alias} pg_catalog.text PATH {}", literal(name)));
+            }
+            return Ok(format!(
+                "SELECT x.* FROM {relation} AS s CROSS JOIN LATERAL \
+                 XMLTABLE({iterator} PASSING (s.{column}::pg_catalog.xml) COLUMNS {}) AS x",
+                columns.join(", ")
+            ));
+        }
         let mut columns = vec!["1 AS rml_row".to_owned()];
         for (name, alias) in fields {
             let path = if name.starts_with('$') {
