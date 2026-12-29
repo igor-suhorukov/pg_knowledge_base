@@ -47,7 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KB_ABI_VERSION		3
+#define KB_ABI_VERSION		4
 
 /* Status codes of the entry points */
 #define KB_OK					0
@@ -225,6 +225,8 @@ typedef struct KbHost
 	int32_t		(*respond) (void *ctx, int32_t status, const char *content_type, const char *headers);
 
 	int32_t		(*check_interrupts) (void *ctx);
+	/* N-Triples terms (s, p, o, g). The default graph has a NULL pointer. */
+	int32_t		(*parsed_quad) (void *ctx, const KbStr *terms);
 } KbHost;
 
 /*
@@ -410,6 +412,7 @@ typedef struct KbApi
 	int32_t		(*text_trace) (KbStr text, int32_t max_bytes, bool raw, char **out, KbError *err);
 	int64_t		(*memory_peak) (bool reset);
 	int32_t		(*shacl_query) (const KbHost *host, KbStr shapes, char **query, KbError *err);
+	int32_t		(*parse) (const KbHost *host, KbStr data, KbStr format, KbStr base, KbError *err);
 } KbApi;
 
 typedef const KbApi *(*kb_engine_api_fn) (uint32_t abi_version);

@@ -1,0 +1,5 @@
+-- SPDX-License-Identifier: Apache-2.0
+CREATE FUNCTION kb.parse(data text, format text DEFAULT 'turtle', base_iri text DEFAULT NULL)
+RETURNS TABLE(subject text, predicate text, object text, graph text)
+AS 'MODULE_PATHNAME', 'kb_parse'
+LANGUAGE C STABLE;

@@ -316,6 +316,11 @@ impl Host {
         ok(unsafe { f(self.raw.ctx, data.as_ptr().cast::<c_char>(), data.len()) })
     }
 
+    pub fn parsed_quad(&self, terms: &[KbStr; 4]) -> EResult<()> {
+        let emit = self.raw.parsed_quad.ok_or_else(|| missing("quad output"))?;
+        ok(unsafe { emit(self.raw.ctx, terms.as_ptr()) })
+    }
+
     pub fn respond(&self, status: i32, content_type: &str, headers: &str) -> EResult<()> {
         let f = self.raw.respond.ok_or_else(|| missing("HTTP response"))?;
         let content_type = CString::new(content_type).unwrap_or_default();

@@ -1,0 +1,6 @@
+\set ECHO none
+<https://example.org/s>|<https://example.org/p>|"Hi"@en|
+<urn:s>|<urn:p>|"01"^^<http://www.w3.org/2001/XMLSchema#integer>|<urn:g>
+2
+0
+0

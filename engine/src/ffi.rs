@@ -163,6 +163,7 @@ pub struct KbHost {
     pub respond:
         Option<unsafe extern "C" fn(*mut c_void, i32, *const c_char, *const c_char) -> i32>,
     pub check_interrupts: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
+    pub parsed_quad: Option<unsafe extern "C" fn(*mut c_void, *const KbStr) -> i32>,
 }
 
 pub const KB_QUERY_SELECT: i32 = 1;

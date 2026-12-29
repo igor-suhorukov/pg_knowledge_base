@@ -22,8 +22,11 @@ make PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config install-engine \
 ```
 
 Run `CREATE EXTENSION` as a superuser in each database that needs it.
-To upgrade an existing 0.1 installation after updating both libraries,
-run `ALTER EXTENSION pg_knowledge_base UPDATE TO '0.2'`.
+To upgrade from 0.1 or 0.2, install both matching libraries, restart any
+server preloading the extension, reconnect and
+run `ALTER EXTENSION pg_knowledge_base UPDATE TO '0.3'`.
+
+See [document functions](documents.md) for working with RDF without loading it.
 
 ## Query and update RDF from SQL
 

@@ -6,6 +6,7 @@
 
 mod alloc;
 mod dataset;
+mod document;
 mod error;
 mod ffi;
 mod format;
@@ -32,7 +33,7 @@ use crate::ffi::*;
 use crate::host::{Host, MappingRow};
 use crate::query::{DatasetOptions, KbQuery};
 
-const ABI_VERSION: u32 = 3;
+const ABI_VERSION: u32 = 4;
 
 static LIBRARY_VERSION: LazyLock<CString> = LazyLock::new(|| {
     CString::new(format!(
@@ -110,6 +111,7 @@ pub struct KbApi {
     pub text_trace: unsafe extern "C" fn(KbStr, i32, bool, *mut *mut c_char, *mut KbError) -> i32,
     pub memory_peak: unsafe extern "C" fn(bool) -> i64,
     pub shacl_query: unsafe extern "C" fn(*const KbHost, KbStr, *mut *mut c_char, *mut KbError) -> i32,
+    pub parse: unsafe extern "C" fn(*const KbHost, KbStr, KbStr, KbStr, *mut KbError) -> i32,
 }
 
 unsafe extern "C" fn kb_version() -> *const c_char {
@@ -612,6 +614,7 @@ static API: KbApi = KbApi {
     text_trace: kb_text_trace,
     memory_peak: kb_memory_peak,
     shacl_query: kb_shacl_query,
+    parse: document::parse,
 };
 
 /// The table of entry points, for the ABI version the caller was built

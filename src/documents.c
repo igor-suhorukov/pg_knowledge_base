@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Store-independent document processing. */
+#include "postgres.h"
+
+#include "funcapi.h"
+#include "varatt.h"
+#include "utils/builtins.h"
+#include "utils/memutils.h"
+#include "utils/tuplestore.h"
+
+#include "pg_knowledge_base.h"
+
+PG_FUNCTION_INFO_V1(kb_parse);
+
+typedef struct ParsedRows
+{
+	ReturnSetInfo *result;
+	MemoryContext row;
+} ParsedRows;
+
+static KbStr
+text_arg(FunctionCallInfo fcinfo, int index)
+{
+	text	   *value;
+
+	if (PG_ARGISNULL(index))
+		return kb_str(NULL);
+	value = PG_GETARG_TEXT_PP(index);
+	return kb_str_len(VARDATA_ANY(value), VARSIZE_ANY_EXHDR(value));
+}
+
+static void
+put_quad(KbCall *call, void *arg)
+{
+	const KbStr *terms = arg;
+	ParsedRows *rows = call->write_arg;
+	MemoryContext old = MemoryContextSwitchTo(rows->row);
+	Datum		values[4] = {0};
+	bool		nulls[4];
+
+	for (int i = 0; i < 4; i++)
+	{
+		nulls[i] = terms[i].ptr == NULL;
+		if (!nulls[i])
+			values[i] = PointerGetDatum(cstring_to_text_with_len(terms[i].ptr, terms[i].len));
+	}
+	tuplestore_putvalues(rows->result->setResult, rows->result->setDesc, values, nulls);
+	MemoryContextSwitchTo(old);
+	MemoryContextReset(rows->row);
+}
+
+static int32
+parsed_quad(void *ctx, const KbStr *terms)
+{
+	return kb_call_guard(ctx, put_quad, unconstify(KbStr *, terms));
+}
+
+Datum
+kb_parse(PG_FUNCTION_ARGS)
+{
+	ParsedRows	rows;
+	KbError		err = {0};
+	KbCall	   *call;
+	int32		rc;
+
+	InitMaterializedSRF(fcinfo, MAT_SRF_USE_EXPECTED_DESC);
+	if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+		return (Datum) 0;
+
+	call = kb_call_begin(false, "parsing an RDF document");
+	rows.result = (ReturnSetInfo *) fcinfo->resultinfo;
+	rows.row = AllocSetContextCreate(call->mcxt, "kb.parse row", ALLOCSET_SMALL_SIZES);
+	call->write_arg = &rows;
+	call->host.parsed_quad = parsed_quad;
+	rc = kb_api()->parse(&call->host, text_arg(fcinfo, 0), text_arg(fcinfo, 1),
+						 text_arg(fcinfo, 2), &err);
+	kb_call_check(call, rc, &err);
+	kb_call_finish(call);
+	return (Datum) 0;
+}
