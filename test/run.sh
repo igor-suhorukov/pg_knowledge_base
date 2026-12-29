@@ -23,6 +23,7 @@
 #   run.sh suite         the regression suite (test/regress), then
 #                        test/nopreload on the server restarted without
 #                        the module preloaded
+#   run.sh postgis       optional PostGIS integration test (KB_POSTGIS_IMAGE)
 #   run.sh parquet       optional vexec_parquet integration test (KB_PARQUET_IMAGE)
 #   run.sh r2rml         the W3C RDB2RDF test cases (R2RML and the Direct
 #                        Mapping), Ontop's copy of them at the pinned commit
@@ -228,8 +229,8 @@ case "${1:-}" in
 		leg checks vanilla /src/checks/checks.sh ;;
 	suite)
 		leg suite vanilla /src/test/suite.sh ;;
-	parquet)
-		. "$ROOT/test/parquet/run.sh" ;;
+	parquet|postgis)
+		. "$ROOT/test/optional.sh" ;;
 	r2rml)
 		ontop_checkout
 		leg r2rml vanilla /src/test/r2rml.sh ;;

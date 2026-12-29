@@ -162,8 +162,16 @@ extern void kb_sql_close(KbCall *call);
 extern void kb_mappings_changed(void);
 
 /* convert.c */
+/* Resolve lazily for one kb.sparql call. Never cache OIDs across statements. */
+typedef struct KbPostgis
+{
+	bool		checked;
+	Oid			geometry;
+	Oid			geography;
+} KbPostgis;
+
 extern Datum kb_term_datum(const KbTerm *term, Oid typid, int32 typmod, bool *isnull,
-						   const char *column);
+						   const char *column, KbPostgis *gis);
 extern char *kb_term_json(const KbTerm *term);
 
 /* KbStr helpers */

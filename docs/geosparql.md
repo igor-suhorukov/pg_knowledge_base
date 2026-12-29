@@ -60,30 +60,52 @@ $$) AS t(metres double precision);
 
 ## Use results in PostGIS
 
-With PostGIS 3 installed, pass a GeoJSON geometry to
-[`ST_GeomFromGeoJSON`](https://postgis.net/docs/ST_GeomFromGeoJSON.html).
-Declare the SPARQL result as `text` to get the literal's value. The query
-returns `POINT(1 1)`, SRID `4326` and `true`. For a spatial join, replace
-the envelope with a geometry column in the same coordinate system.
+If PostGIS is installed, declare the SPARQL result column as `geometry` or
+`geography`. The extension recognizes PostGIS types in any schema. It needs
+no extra build flags or preloading. Without PostGIS, use `text` to read
+the original literal or `jsonb` for the entire RDF term.
+
+### WKT
+
+The query returns `POINT(2 3)`, SRID `4326` and `true`. You can use the
+same column in a spatial join with an indexed PostGIS table.
 
 ```sql
-SELECT ST_AsText(g), ST_SRID(g), ST_Within(g, ST_MakeEnvelope(0,0,2,2,4326))
-FROM (
-  SELECT ST_GeomFromGeoJSON(center_json) AS g
-  FROM kb.sparql($$
-    PREFIX geo: <http://www.opengis.net/ont/geosparql#>
-    PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
-    SELECT (geof:asGeoJSON(geof:centroid(?zone)) AS ?center_json)
-    WHERE { BIND("POLYGON((0 0,2 0,2 2,0 2,0 0))"^^geo:wktLiteral AS ?zone) }
-  $$) AS t(center_json text)
-) AS shapes;
+SELECT ST_AsText(g), ST_SRID(g), ST_Within(g, ST_MakeEnvelope(1,2,3,4,4326))
+FROM kb.sparql($$
+  PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+  PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
+  SELECT (geof:centroid(?zone) AS ?g) WHERE {
+    BIND("POLYGON((1 2,3 2,3 4,1 4,1 2))"^^geo:wktLiteral AS ?zone)
+  }
+$$) AS t(g geometry(Point,4326));
 ```
 
-For plain CRS84 WKT, use [`ST_GeomFromText(wkt, 4326)`](https://postgis.net/docs/ST_GeomFromText.html).
-GeoSPARQL constructors can prefix WKT with
-`<http://www.opengis.net/def/crs/OGC/1.3/CRS84>`. Strip this specific
-prefix before parsing, or use the GeoJSON route above. Assigning an SRID
-does not transform coordinates.
+For `geo:wktLiteral`, the implicit CRS and the explicit
+`<http://www.opengis.net/def/crs/OGC/1.3/CRS84>` prefix both map to SRID
+4326 with longitude first. Other CRS prefixes raise an error. To work in
+a different projection, use `ST_Transform(g, 3857)` on the returned geometry.
+PostGIS enforces the declared subtype and SRID. Unbound variables return NULL.
 
-Run `psql -X -v ON_ERROR_STOP=1 -f test/postgis.sql` in a database with
-both extensions installed to check the two conversions.
+### GeoJSON
+
+With PostGIS 3 installed, pass a GeoJSON geometry to
+[`ST_GeomFromGeoJSON`](https://postgis.net/docs/ST_GeomFromGeoJSON.html)
+using a `text` result column.
+
+```sql
+SELECT ST_GeomFromGeoJSON(center_json)
+FROM kb.sparql($$
+  PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+  PREFIX geof: <http://www.opengis.net/def/function/geosparql/>
+  SELECT (geof:asGeoJSON(geof:centroid(?zone)) AS ?center_json)
+  WHERE { BIND("POLYGON((0 0,2 0,2 2,0 2,0 0))"^^geo:wktLiteral AS ?zone) }
+$$) AS t(center_json text);
+```
+
+### Integration test
+
+Run `test/run.sh engine` and `test/run.sh postgis` for a disposable
+PostgreSQL 19 server with PostGIS 3.7. Override the image with
+`KB_POSTGIS_IMAGE`. To test an existing installation with both extensions
+enabled, run `psql -X -v ON_ERROR_STOP=1 -f test/postgis.sql`.

@@ -822,7 +822,7 @@ do_scalar(KbCall *call, void *arg)
 			ereport(ERROR, (errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
 							errmsg("NUL in a SPARQL function argument")));
 		fcinfo->args[i].value = kb_term_datum(&a->args[i], TEXTOID, -1,
-											  &fcinfo->args[i].isnull, "argument");
+											  &fcinfo->args[i].isnull, "argument", NULL);
 	}
 	result = FunctionCallInvoke(fcinfo);
 	a->result->isnull = fcinfo->isnull;

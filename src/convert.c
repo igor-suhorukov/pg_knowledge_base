@@ -18,6 +18,7 @@
  *	interval					an xsd:duration
  *	bytea						an xsd:hexBinary or xsd:base64Binary's bytes,
  *								any other value's UTF-8
+ *	PostGIS geometry, geography	GeoSPARQL WKT in CRS84
  *	any other type				its input function over the lexical form
  *
  * An unbound variable is NULL.  A value the type does not take is an error,
@@ -27,18 +28,25 @@
  */
 #include "postgres.h"
 
+#include <ctype.h>
+
+#include "catalog/dependency.h"
 #include "catalog/pg_type.h"
+#include "commands/extension.h"
 #include "common/base64.h"
 #include "fmgr.h"
 #include "utils/builtins.h"
 #include "utils/json.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
+#include "utils/syscache.h"
 #include "utils/timestamp.h"
 
 #include "pg_knowledge_base.h"
 
 #define XSD "http://www.w3.org/2001/XMLSchema#"
+#define GEO "http://www.opengis.net/ont/geosparql#"
+#define CRS84 "<http://www.opengis.net/def/crs/OGC/1.3/CRS84>"
 
 static bool
 str_eq(KbStr s, const char *c)
@@ -106,6 +114,59 @@ input(Oid typid, int32 typmod, char *text)
 	return OidInputFunctionCall(typinput, text, typioparam, typmod);
 }
 
+/* Only types owned by the installed extension qualify, regardless of
+ * search_path. No PostGIS headers or libraries are needed at build time. */
+static Oid
+postgis_type(Oid ext, Oid nsp, const char *name)
+{
+	Oid			type = GetSysCacheOid2(TYPENAMENSP, Anum_pg_type_oid,
+									   CStringGetDatum(name), ObjectIdGetDatum(nsp));
+
+	if (OidIsValid(type) && getExtensionOfObject(TypeRelationId, type) == ext)
+		return type;
+	return InvalidOid;
+}
+
+static bool
+postgis_target(KbPostgis *gis, Oid base)
+{
+	if (!gis->checked)
+	{
+		Oid			ext = get_extension_oid("postgis", true);
+
+		if (OidIsValid(ext))
+		{
+			Oid			nsp = get_extension_schema(ext);
+
+			gis->geometry = postgis_type(ext, nsp, "geometry");
+			gis->geography = postgis_type(ext, nsp, "geography");
+		}
+		gis->checked = true;
+	}
+	return base == gis->geometry || base == gis->geography;
+}
+
+/* GeoSPARQL defaults to CRS84. PostGIS uses the same longitude/latitude
+ * order for SRID 4326. Never relabel coordinates from another CRS. */
+static char *
+postgis_wkt(const char *value, const char *column)
+{
+	while (isspace((unsigned char) *value))
+		value++;
+	if (*value == '<')
+	{
+		if (strncmp(value, CRS84, sizeof(CRS84) - 1) != 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+					 errmsg("unsupported GeoSPARQL WKT reference system in column \"%s\"", column),
+					 errhint("Use CRS84 or return the literal as text and convert it explicitly.")));
+		value += sizeof(CRS84) - 1;
+		while (isspace((unsigned char) *value))
+			value++;
+	}
+	return psprintf("SRID=4326;%s", value);
+}
+
 static int
 hexval(char c)
 {
@@ -166,7 +227,8 @@ to_bytea(const KbTerm *term)
 }
 
 Datum
-kb_term_datum(const KbTerm *term, Oid typid, int32 typmod, bool *isnull, const char *column)
+kb_term_datum(const KbTerm *term, Oid typid, int32 typmod, bool *isnull, const char *column,
+			  KbPostgis *gis)
 {
 	Oid			base;
 	char	   *value;
@@ -210,6 +272,8 @@ kb_term_datum(const KbTerm *term, Oid typid, int32 typmod, bool *isnull, const c
 		}
 	}
 	value = kb_cstring(term->value);
+	if (gis && str_eq(term->datatype, GEO "wktLiteral") && postgis_target(gis, base))
+		return input(typid, typmod, postgis_wkt(value, column));
 	switch (base)
 	{
 		case FLOAT4OID:

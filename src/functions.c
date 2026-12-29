@@ -152,6 +152,7 @@ kb_sparql(PG_FUNCTION_ARGS)
 	char	   *context;
 	MemoryContext rowcxt;
 	KbTraceCall tc;
+	KbPostgis	gis = {0};
 
 	query_spec(fcinfo, &spec, 1, 2);
 	spec.explain = kb_trace_wants_plan();
@@ -230,7 +231,7 @@ kb_sparql(PG_FUNCTION_ARGS)
 					continue;
 				}
 				datums[i] = kb_term_datum(&values[map[i]], att->atttypid, att->atttypmod,
-										  &nulls[i], NameStr(att->attname));
+										  &nulls[i], NameStr(att->attname), &gis);
 			}
 			tuplestore_putvalues(rsinfo->setResult, desc, datums, nulls);
 			MemoryContextSwitchTo(old);

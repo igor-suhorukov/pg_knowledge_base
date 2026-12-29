@@ -46,3 +46,12 @@ BEGIN
 END $sql$;
 SELECT * FROM kb.sparql('SELECT ?s WHERE { ?s <urn:inside> <urn:zone> }') AS t(s text);
 ROLLBACK;
+
+-- A user-defined type named geometry is still read through its ordinary input function.
+BEGIN;
+CREATE TYPE public.geometry AS ENUM ('POINT(1 2)');
+SELECT * FROM kb.sparql($$
+    PREFIX geo: <http://www.opengis.net/ont/geosparql#>
+    SELECT ("POINT(1 2)"^^geo:wktLiteral AS ?g) WHERE {}
+$$) AS t(g public.geometry);
+ROLLBACK;

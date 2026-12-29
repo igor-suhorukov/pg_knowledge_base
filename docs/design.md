@@ -114,6 +114,7 @@ A query is parsed, optimized and evaluated as oxigraph's store does it (`engine/
 | numbers, `boolean`, `date`, `time`, `timestamp`, `timestamptz` | the literal's value by the type's input function; XML Schema's `INF` and `-INF`, a date's time zone and a negative duration adapted |
 | `interval` | an `xsd:duration` |
 | `bytea` | an `xsd:hexBinary`'s or `xsd:base64Binary`'s bytes, any other value's UTF-8 |
+| PostGIS `geometry`, `geography` | [CRS84 WKT](geosparql.md#use-results-in-postgis) as SRID 4326, with the target column’s constraints |
 | any other type | its input function over the lexical form |
 
 A value the type does not take is an error that names the column: an IRI or `"abc"` in an `int` column.
@@ -524,6 +525,7 @@ medians were 2.98 and 8.07 ms.
 | `enginetest` | Rust unit tests for keys, mappings, SQL pushdown and traces | 14 of 14 |
 | `checks` | the ABI's two declarations agree (`checks/abi.py`), and no file of the tree has Cyrillic text | passes |
 | `suite` | PostgreSQL regression tests including the upgrade from 0.1 through 0.2 to 0.3, followed by `test/nopreload` on a server restarted without preloading the extension | 15 of 15, then 1 of 1 |
+| `postgis` | Optional [PostGIS integration](geosparql.md#integration-test) on PostgreSQL 19 | passes |
 | `parquet` | Optional [vexec_parquet integration](rml.md#optional-parquet-tables) on PostgreSQL 19 | passes |
 | `r2rml` | the W3C RDB2RDF test cases, Ontop's copy at its pinned commit fetched from GitHub, each in a database of its own, the graphs compared by isomorphism (rdflib) | 95 of 95 |
 | `sparql` | SPARQL 1.0 and 1.1 tests at the rdf-tests commit pinned by Oxigraph. The [conformance report](sparql-conformance.md) covers an earlier revision with one fewer CSV case. | 990 pass, 0 fail, 11 differ as expected, 7 skipped |
