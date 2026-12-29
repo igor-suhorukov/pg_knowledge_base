@@ -296,13 +296,11 @@ ORDER BY s.name;
  Carol |   7000 |  35
 (2 rows)
 
--- A small hierarchy joined to a larger predicate. The path should run
--- once, including its zero-length match, in either order of the operands.
+-- Only * includes the root itself. Both * and + count the two subjects
+-- that share the leaf.
 BEGIN;
 DO $test$
 DECLARE
-    q text := 'SELECT (COUNT(?p) AS ?n) WHERE { ?t <urn:parent>* <urn:root> . ?p <urn:kind> ?t }';
-    plan jsonb;
     n int;
 BEGIN
     PERFORM kb.load('<urn:child> <urn:parent> <urn:root> .
@@ -312,11 +310,8 @@ BEGIN
                      <urn:c> <urn:kind> <urn:leaf> .
                      <urn:d> <urn:kind> <urn:leaf> .
                      <urn:e> <urn:kind> <urn:other> .');
-    plan := kb.sparql_explain(q);
-    IF NOT jsonb_path_exists(plan, '$.plan.** ? (@.name == "Lateral" && @.children[0].name starts with "Path(")') THEN
-        RAISE EXCEPTION 'expected the path before the triple scan, got %', plan;
-    END IF;
-    SELECT t.n INTO n FROM kb.sparql(q) AS t(n int);
+    SELECT t.n INTO n FROM kb.sparql(
+        'SELECT (COUNT(?p) AS ?n) WHERE { ?t <urn:parent>* <urn:root> . ?p <urn:kind> ?t }') AS t(n int);
     IF n IS DISTINCT FROM 4 THEN RAISE EXCEPTION 'expected four matches, got %', n; END IF;
     SELECT count(*) INTO n FROM kb.sparql(
         'SELECT ?p WHERE { ?p <urn:kind> ?t . ?t <urn:parent>+ <urn:root> }') AS t(p text);

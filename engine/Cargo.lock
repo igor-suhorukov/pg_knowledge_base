@@ -293,7 +293,7 @@ dependencies = [
 [[package]]
 name = "oxjsonld"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "json-event-parser",
  "oxiri",
@@ -306,7 +306,7 @@ dependencies = [
 [[package]]
 name = "oxrdf"
 version = "0.4.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "oxilangtag",
  "oxiri",
@@ -319,7 +319,7 @@ dependencies = [
 [[package]]
 name = "oxrdfio"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "oxjsonld",
  "oxrdf",
@@ -331,7 +331,7 @@ dependencies = [
 [[package]]
 name = "oxrdfxml"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "oxilangtag",
  "oxiri",
@@ -344,7 +344,7 @@ dependencies = [
 [[package]]
 name = "oxsdatatypes"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "thiserror",
 ]
@@ -358,7 +358,7 @@ checksum = "8faa84984c3bafd6da70a5d11a2976aa3d6d7c5323fd780a31e50bc841909be1"
 [[package]]
 name = "oxttl"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "memchr",
  "oxilangtag",
@@ -542,7 +542,7 @@ checksum = "33f4fe9184a62d842c9ef383018f3306d8ba224fd9d836f56d7288308847c256"
 [[package]]
 name = "sparesults"
 version = "0.4.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "json-event-parser",
  "memchr",
@@ -555,7 +555,7 @@ dependencies = [
 [[package]]
 name = "spareval"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "hex",
  "json-event-parser",
@@ -578,7 +578,7 @@ dependencies = [
 [[package]]
 name = "spargebra"
 version = "0.5.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "chumsky",
  "logos",
@@ -591,7 +591,7 @@ dependencies = [
 [[package]]
 name = "sparopt"
 version = "0.4.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=9f49c7989088bebb67ed9e2bc6c1a819cd591401#9f49c7989088bebb67ed9e2bc6c1a819cd591401"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
 dependencies = [
  "oxrdf",
  "oxstr",

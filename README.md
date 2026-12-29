@@ -20,12 +20,12 @@ access method, are in [docs/design.md](docs/design.md).
 
 ## Status
 
-The 2026-12-24 build uses these versions.
+The 2026-12-29 build uses these versions.
 
 | | |
 |---|---|
 | PostgreSQL | 19.0, the official image `postgres:19.0-trixie` (PGDG's `19.0-2.pgdg13+1`), unmodified |
-| oxigraph | [`oxigraph/oxigraph` at `9f49c798908`](https://github.com/oxigraph/oxigraph/commit/9f49c7989088bebb67ed9e2bc6c1a819cd591401) (`0.6.0-dev`) |
+| oxigraph | [`oxigraph/oxigraph` at `b5e679fdc61`](https://github.com/oxigraph/oxigraph/commit/b5e679fdc61eb8917ee3847b2ada13af3855766a) (`0.6.0-dev`) |
 | Rust | 1.99 |
 
 - The Docker build passes the ABI checks, 14 Rust unit tests, 10 PostgreSQL
@@ -317,7 +317,9 @@ store's bytes, and would have to provide MVCC, WAL, replication and VACUUM
 ([design §3.5](docs/design.md#35-a-table-access-method)).
 
 The 2026-12-24 benchmark used PostgreSQL 19.0 and upstream Oxigraph
-`9f49c798908`. All 15 answers matched across SQL and the two HTTP servers.
+`9f49c798908`. That build used a local join order for the subtype query.
+The current build leaves property path planning to Oxigraph.
+All 15 answers matched across SQL and the two HTTP servers.
 Query times are medians of five runs after warm-up. The PostgreSQL column
 gives HTTP times followed by SQL times in parentheses. See
 [design §6](docs/design.md#6-measurements) for the methodology and the
@@ -341,6 +343,10 @@ index access method with prefix-compressed leaves.
 
 ## Limits
 
+- Oxigraph now rejects solution modifiers such as `LIMIT` and `OFFSET` on
+  `ASK` queries. Remove a trailing `LIMIT 1` from an existence check.
+  To test whether a second solution exists, use a subquery such as
+  `ASK { { SELECT * WHERE { ?s ?p ?o } OFFSET 1 } }`.
 - Literals of XML Schema's datatypes are kept as values, as oxigraph's
   store keeps them: their lexical forms are not.
 - R2RML's basic graph patterns go to SQL whole, with their OPTIONALs,

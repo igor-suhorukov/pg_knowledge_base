@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | PostgreSQL 19 | The official `postgres:19.0-trixie` image uses PGDG's `19.0-2.pgdg13+1` packages without assertions. The October measurements in §6 used `REL_19_STABLE` at `0f433a6b357` (19beta3) built with assertions. |
-| oxigraph | [`oxigraph/oxigraph` at `9f49c798908`](https://github.com/oxigraph/oxigraph/commit/9f49c7989088bebb67ed9e2bc6c1a819cd591401) (2026-12-23, `0.6.0-dev`). Cargo fetches spargebra, sparopt, spareval, sparesults, oxrdf, oxrdfio and oxsdatatypes at that revision. The benchmark builds the CLI and server with RocksDB from the same checkout. |
+| oxigraph | [`oxigraph/oxigraph` at `b5e679fdc61`](https://github.com/oxigraph/oxigraph/commit/b5e679fdc61eb8917ee3847b2ada13af3855766a) (2026-12-28, `0.6.0-dev`). Cargo fetches spargebra, sparopt, spareval, sparesults, oxrdf, oxrdfio and oxsdatatypes at that revision. The benchmark builds the CLI and server with RocksDB from the same checkout. |
 | Ontop | [`ontop/ontop`](https://github.com/ontop/ontop) at `964dbb7` (2026-10-15): the W3C RDB2RDF test cases it carries (`test/rdb2rdf-compliance`), fetched by `test/run.sh` |
 | W3C rdf-tests | `202a74e`, the SPARQL test revision pinned by upstream Oxigraph |
 | pg_opentelemetry_probe | `github/pg_opentelemetry_probe` at `38a52ca` (2026-10-16): its extension API (`include/pg_otel_probe_api.h`, copied), and the probe and its agent built from a `git archive` of that commit for the `otel` leg |
@@ -122,20 +122,15 @@ SQL for the bound terms and the corresponding `SELECT DISTINCT` queries
 without executing them. The sums can include overlapping sources, so the
 engine reports them as `Precision::Inexact`. Above 256 mapping units per
 pattern it reports `Precision::Absent`, leaving the estimate to sparopt.
-`kb.statistics = off` disables the dataset estimates and both planning
-adjustments below.
+For stored data, sparopt chooses the join order for property paths.
+For a path with one fixed endpoint, it uses a heuristic for `p*` and
+can bound its estimate for `p+` by the distinct endpoint count.
 
-- For a SERVICE produced by SQL pushdown (§4.4), sparopt uses heuristics
-  for the inner pattern. The rewrite uses a Slice to cap that estimate
-  at the smallest row count PostgreSQL predicts for a core pattern with
-  its restrictions. The handler executes the original SQL plan.
-- For a simple join in the stored default graph between a single triple
-  pattern and a `p*` or `p+` path with one fixed IRI endpoint, sparopt
-  uses a fixed path estimate. If the estimated number of `p` edges plus
-  one is smaller than the triple scan, `plan_path_join()` puts the path
-  first in a LATERAL join. Each reachable node then drives an index lookup.
-  The estimate only affects join order. Mappings, explicit datasets and
-  union default graphs bypass this adjustment.
+For a SERVICE produced by SQL pushdown (§4.4), sparopt uses heuristics
+for the inner pattern. The rewrite uses a Slice to cap that estimate
+at the smallest row count PostgreSQL predicts for a core pattern with
+its restrictions. The handler executes the original SQL plan.
+`kb.statistics = off` disables the dataset estimates and the SERVICE cap.
 
 **The dataset.** The default graph is the store's default graph, as in oxigraph's store; with `kb.union_default_graph = on` it is the union of every graph, the default graph's too (oxigraph's `union_default_graph`). `FROM` and `FROM NAMED`, or the functions' graph arrays, replace it. R2RML's graphs are read beside the store's unless `kb.with_mappings = off` (§4.3). A query's `BASE` or the function's `base_iri` resolves its relative IRIs.
 
@@ -386,10 +381,11 @@ An error's status is the engine's for its own errors (400 for a syntax error, 40
 The default `test/run.sh bench` workload generates a seeded e-commerce
 dataset with a product hierarchy, features, producers, offers, vendors,
 reviews and reviewers. It loads the same triples through `kb.load_file()`
-and the Oxigraph CLI built from the engine's upstream revision. Since the
-upstream switch, the benchmark times `oxigraph optimize` separately after
-the load. This compacts RocksDB and records its SPARQL statistics before
-`serve-read-only` starts. PostgreSQL runs `VACUUM (ANALYZE)` after loading.
+and the Oxigraph CLI built from the engine's upstream revision. As of
+`b5e679fdc61`, RocksDB collects SPARQL statistics during the bulk load.
+The benchmark still times `oxigraph optimize` separately to compact RocksDB
+and refresh the statistics before `serve-read-only` starts. PostgreSQL runs
+`VACUUM (ANALYZE)` after loading.
 
 The client compares full answers from the Oxigraph server, the PostgreSQL
 endpoint and `kb.sparql_text()` outside the timed interval. It uses persistent
@@ -403,7 +399,7 @@ corresponding Oxigraph server. The table shows selected SQL medians in
 milliseconds over five runs after a warm-up. These timings include planning
 and vary between runs.
 
-| Query | Fork `31cbce3f133` | Upstream `9f49c798908` with §2.4 |
+| Query | Fork `31cbce3f133` | Upstream `9f49c798908` with local path ordering |
 |---|---:|---:|
 | lookup | 0.09 | 0.09 |
 | star | 1.57 | 0.80 |
@@ -414,11 +410,10 @@ and vary between runs.
 | group-reviews | 4.55 | 4.24 |
 | predicates | 59.12 | 60.67 |
 
-Before the path adjustment in §2.4, the upstream plan read 37,456
-`rdf:type` triples and tested the path for each, taking 56.77 ms. Starting
-from the fixed class found 26 types to look up. The regression in
-`test/regress/sql/sparql.sql` checks that order and the answers for
-both `*` and `+`.
+The December 24 build evaluated the path from the fixed class first,
+finding 26 types to look up. Without that local rewrite the upstream
+plan read 37,456 `rdf:type` triples and tested the path for each, taking
+56.77 ms.
 
 The 50,000-product run (`runs/20261224T190202-bench`) also matched all 15
 answers across the three interfaces. The [README](../README.md#a-table-access-method)
@@ -426,6 +421,19 @@ summarizes that run. Its RocksDB measurements include the effect of
 compaction and persisted statistics. Earlier runs used the store directly
 after loading, so the standalone server's numbers reflect different
 preparation as well as different revisions.
+
+### Property path planning in `b5e679fdc61`
+
+On 2026-12-29, two runs with the same 5,000 products and Oxigraph revision
+compared local path ordering with sparopt's choice. All 15 answers agreed
+across SQL and both servers in each run. The median SQL time for
+`rdfs:subClassOf*` rose from 2.22 ms with local ordering to 92.97 ms
+with sparopt over five runs after warm-up.
+
+The engine now leaves the join order to sparopt. For `*` it scanned
+37,456 `rdf:type` triples first. For `+` it started with the path and
+found 25 types to look up. The regression in `test/regress/sql/sparql.sql`
+checks the answers for both operators regardless of join order.
 
 ### Earlier measurements
 
@@ -482,7 +490,7 @@ medians were 2.98 and 8.07 ms.
 
 `test/run.sh` drives every leg in a container of the compose project `docker/compose.yml`; results go to `~/.cache/pg_accel/pg_knowledge_base/runs/<time>-<leg>`.
 
-| Leg | | Result, 2026-12-24 |
+| Leg | | Result, 2026-12-29 |
 |---|---|---|
 | `images` | `pg_knowledge_base/engine-builder:rust1.99` (Rust on trixie, clang for RocksDB's bindings) and `pg_knowledge_base/dev:19.0-trixie` (the official `postgres:19.0-trixie`, with PGDG's `postgresql-server-dev-19` of the server's version, OpenSSL, GSSAPI's headers, Python's clients: requests, rdflib, SPARQLWrapper, psycopg, pyarrow; postgres with the host user's uid); the legs build them when they are not there | |
 | `fetch`, `engine` | cargo's fetch, in the builder's container with the network: the crates, and oxigraph's repository at the commit with its submodules (625 MB in cargo's cache, once), `engine/Cargo.lock` taken into the tree when cargo resolves it again; then the engine library built offline from the lockfile as it is (`--locked`) into `~/.cache/pg_accel/pg_knowledge_base/engine/lib`. `engine`, `enginetest` and `oxigraph` fetch first when the cache lacks what the manifest and the lockfile name | passes, no warnings |
@@ -524,7 +532,7 @@ medians were 2.98 and 8.07 ms.
 - **Traces through pg_otel_probe's published API alone** (§2.8), asked for by the user: nothing of the probe changed.
 - **A reload switches the endpoint on and off**, through `kb.endpoint_listen_addresses` alone, with no setting of its own (decided by the user, 2026-10-19): the acceptor runs whenever the module is preloaded; a session switched off ends the request it serves, then closes (§2.7, §5.1, §5.2).
 - **The default build from public sources, on GitHub's runners** (asked for by the user, 2026-10-19): PostgreSQL 19's official image in place of pg_accel's, the test cases fetched from GitHub; the otel legs, which need pg_opentelemetry_probe, run only when named. The tree's text is English, which `checks` keeps.
-- **Upstream Oxigraph.** On 2026-12-24 the engine moved from the optimizer fork to the upstream commit listed above. The [build instructions](../README.md#building-and-testing) describe the eventual move to published crates and the corresponding change to the benchmark CLI build.
+- **Upstream Oxigraph.** On 2026-12-24 the engine moved from the optimizer fork to upstream commit `9f49c798908`. The [build instructions](../README.md#building-and-testing) describe the eventual move to published crates and the corresponding change to the benchmark CLI build.
 
 Left to the user:
 

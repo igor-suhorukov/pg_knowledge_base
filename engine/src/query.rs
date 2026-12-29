@@ -20,7 +20,7 @@ use crate::error::{EResult, EngineError};
 use crate::ffi::*;
 use crate::format;
 use crate::host::{Host, HostWriter};
-use crate::{r2rml, stats};
+use crate::r2rml;
 
 /// What a query reads, from KbQuerySpec or an HTTP request.
 #[derive(Default, Clone)]
@@ -163,10 +163,6 @@ impl KbQuery {
         let plans = match &dataset.0.virt {
             Some(virt) if default_dataset && r2rml::pushdown::enabled() => {
                 r2rml::pushdown::rewrite(expression, &host, virt.set())?
-            }
-            None if default_dataset && stats::enabled() => {
-                stats::plan_path_join(expression, &dataset);
-                Vec::new()
             }
             _ => Vec::new(),
         };

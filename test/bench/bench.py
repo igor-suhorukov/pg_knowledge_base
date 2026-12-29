@@ -7,7 +7,7 @@ server up and the endpoint on 127.0.0.1:7878:
      (ANALYZE) -- the index-only scans want the visibility map -- with the
      time, the WAL written, and each relation's size;
   3. loaded into oxigraph's own store by its CLI's bulk loader (RocksDB),
-     then optimized to collect join statistics before opening it read-only.
+     then compacted with oxigraph optimize before opening it read-only.
      Measure both steps separately and record the final directory size.
   4. each query through oxigraph's server (serve-read-only on
      127.0.0.1:7979), through the store's endpoint, and through SQL
@@ -297,7 +297,7 @@ def main():
     subprocess.run([OXIGRAPH, "load", "--location", ox_dir, "--file", data], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     ox_load_s = time.perf_counter() - t
-    # Upstream persists SPARQL statistics when optimizing the store.
+    # Bulk loading already collects statistics. Time compaction separately.
     t = time.perf_counter()
     subprocess.run([OXIGRAPH, "optimize", "--location", ox_dir], check=True)
     ox_optimize_s = time.perf_counter() - t

@@ -19,13 +19,13 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
-oxrdf = { git = "https://github.com/oxigraph/oxigraph", rev = "9f49c7989088bebb67ed9e2bc6c1a819cd591401", features = ["oxsdatatypes"] }
-oxsdatatypes = { git = "https://github.com/oxigraph/oxigraph", rev = "9f49c7989088bebb67ed9e2bc6c1a819cd591401" }
-oxrdfio = { git = "https://github.com/oxigraph/oxigraph", rev = "9f49c7989088bebb67ed9e2bc6c1a819cd591401" }
-spargebra = { git = "https://github.com/oxigraph/oxigraph", rev = "9f49c7989088bebb67ed9e2bc6c1a819cd591401", features = ["sep-0002", "sep-0006"] }
-sparopt = { git = "https://github.com/oxigraph/oxigraph", rev = "9f49c7989088bebb67ed9e2bc6c1a819cd591401" }
-spareval = { git = "https://github.com/oxigraph/oxigraph", rev = "9f49c7989088bebb67ed9e2bc6c1a819cd591401", features = ["sep-0002", "sep-0006", "calendar-ext"] }
-sparesults = { git = "https://github.com/oxigraph/oxigraph", rev = "9f49c7989088bebb67ed9e2bc6c1a819cd591401" }
+oxrdf = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["oxsdatatypes"] }
+oxsdatatypes = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
+oxrdfio = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
+spargebra = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["sep-0002", "sep-0006"] }
+sparopt = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
+spareval = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["sep-0002", "sep-0006", "calendar-ext"] }
+sparesults = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
 oxiri = "0.3.1"
 oxstr = "0.2"
 siphasher = "1.0"
