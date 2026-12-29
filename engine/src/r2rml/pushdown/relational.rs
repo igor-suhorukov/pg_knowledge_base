@@ -305,6 +305,20 @@ impl Query {
         Some(Self { sql, params, fields })
     }
 
+    // RDF equality is component equality for each of these fields.
+    // Only projected fields participate in DISTINCT.
+    fn distinct(&mut self, variables: &[Variable]) -> Option<()> {
+        let fields = variables.iter().map(|v| self.fields.iter().find(|f| f.var == *v).cloned())
+            .collect::<Option<Vec<_>>>()?;
+        let columns: Vec<_> = fields.iter().flat_map(|f| f.columns.iter().cloned()).collect();
+        if columns.is_empty() {
+            return None;
+        }
+        self.sql = format!("SELECT DISTINCT {} FROM ({}) AS projected", columns.join(", "), self.sql);
+        self.fields = fields;
+        Some(())
+    }
+
     // SQL below the group already gives one row per full solution.
     // A projected variable can repeat across those rows.
     fn group(&self, vars: &[Variable], aggregates: &[(Variable, Aggregate)]) -> Option<Self> {
@@ -408,6 +422,9 @@ impl Modifiers {
             m.limit = *limit;
             e = inner;
         }
+        if let E::Distinct { inner } = e {
+            e = inner;
+        }
         if let E::Project { inner, .. } = e {
             e = inner;
         }
@@ -461,7 +478,7 @@ impl Modifiers {
                 *e = std::mem::replace(inner.as_mut(), E::Bgp { patterns: Vec::new() });
                 Self::remove(e);
             }
-            E::Project { inner, .. } => Self::remove(inner),
+            E::Project { inner, .. } | E::Distinct { inner } => Self::remove(inner),
             _ => (),
         }
     }
@@ -470,6 +487,22 @@ impl Modifiers {
 pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Option<Query>> {
     let modifiers = Modifiers::read(expression);
     let mut body = &mut *expression;
+    let mut project = None;
+    let mut ordered = false;
+    // Keep the projection in the algebra so spareval exposes its original
+    // variable order. Only cross the outermost slice.
+    if let E::Slice { inner, .. } = body {
+        body = inner;
+    }
+    if let E::Distinct { inner } = body {
+        let E::Project { variables, inner: input } = inner.as_ref() else { return Ok(None) };
+        if !matches!(input.as_ref(), E::Graph { .. } | E::Bgp { .. } | E::OrderBy { .. }) {
+            return Ok(None);
+        }
+        ordered = matches!(input.as_ref(), E::OrderBy { .. });
+        project = Some(variables.clone());
+        body = inner;
+    }
     while let E::Project { inner, .. } | E::Extend { inner, .. }
         | E::Slice { inner, .. } | E::OrderBy { inner, .. } = body
     {
@@ -480,7 +513,7 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
         e => e,
     };
     let Some((graph, triples)) = bgp_in(input) else { return Ok(None) };
-    if triples.is_empty() || triples.len() > MAX_PREDICATES || (triples.len() == 1 && modifiers.is_none() && !matches!(body, E::Group { .. })) {
+    if triples.is_empty() || triples.len() > MAX_PREDICATES || (triples.len() == 1 && project.is_none() && modifiers.is_none() && !matches!(body, E::Group { .. })) {
         return Ok(None);
     }
     let mut choices = Vec::new();
@@ -519,14 +552,31 @@ pub(super) fn rewrite(expression: &mut E, rewriter: &Rewriter<'_>) -> EResult<Op
     } else {
         query
     };
+    if let Some(variables) = &project {
+        if query.distinct(variables).is_none() {
+            return Ok(None);
+        }
+    }
     let applied = modifiers.is_some_and(|m| m.apply(&mut query));
-    if !applied && triples.len() == 1 && !matches!(body, E::Group { .. }) {
+    if !applied && project.is_some() && ordered {
+        return Ok(None);
+    }
+    if !applied && project.is_none() && triples.len() == 1 && !matches!(body, E::Group { .. }) {
         return Ok(None);
     }
     let original = std::mem::replace(body, E::Bgp { patterns: Vec::new() });
     *body = service(0, original);
     if applied {
         Modifiers::remove(expression);
+    }
+    if project.is_some() {
+        let mut node = expression;
+        if let E::Slice { inner, .. } = node {
+            node = inner;
+        }
+        if let E::Distinct { inner } = node {
+            *node = std::mem::replace(inner.as_mut(), E::Bgp { patterns: Vec::new() });
+        }
     }
     Ok(Some(query))
 }

@@ -103,6 +103,9 @@ SELECT rel.check_plan('SELECT ?g (MIN(?x) AS ?m) WHERE {GRAPH ?g {?s <urn:x> ?x}
                         GROUP BY ?g ORDER BY DESC(?m) LIMIT 3', true);
 SELECT rel.check_plan('SELECT ?x WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?x LIMIT 0', true);
 SELECT rel.check_plan('SELECT ?s WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?s LIMIT 2', true);
+SELECT rel.check_plan('SELECT DISTINCT ?g WHERE {GRAPH ?g {?s <urn:l> ?l}}');
+SELECT rel.check_plan('SELECT DISTINCT ?s WHERE {GRAPH ?g {?s <urn:l> ?l; <urn:n> ?n}}');
+SELECT rel.check_plan('SELECT DISTINCT ?x WHERE {GRAPH ?g {?s <urn:x> ?x}} ORDER BY ?x LIMIT 2 OFFSET 1', true);
 DO $$
 BEGIN
     PERFORM kb.load('<https://ex.org/1/a%2Fb> <urn:x> "7"^^<http://www.w3.org/2001/XMLSchema#integer> <https://ex.org/g/1> .
