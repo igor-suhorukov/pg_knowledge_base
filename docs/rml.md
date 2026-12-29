@@ -58,3 +58,23 @@ $$) IS NOT NULL;
 SELECT * FROM kb.sparql('SELECT ?s ?item WHERE { ?s <urn:ordered> ?item } ORDER BY ?s')
     AS t(s text, item text);
 ```
+
+## CSV and TSV
+
+Use `ql:CSV` or `ql:TSV` for a text column containing a complete document
+with a header. Each document has its own header. The iterator defaults
+to a row. References select exact column names from [kb.delimited_rows](documents.md#kbdelimited_rows).
+
+```sql
+CREATE TABLE rml_prices(data text);
+INSERT INTO rml_prices VALUES (E'id,Name\n5,"Tea, green"');
+SELECT kb.add_mapping('prices', $$
+@prefix rml: <http://semweb.mmlab.be/ns/rml#> .
+@prefix ql: <http://semweb.mmlab.be/ns/ql#> .
+@prefix rr: <http://www.w3.org/ns/r2rml#> .
+<#Price> rml:logicalSource [ rml:source "rml_prices" ; rml:referenceFormulation ql:CSV ] ;
+    rr:subjectMap [ rr:template "urn:price:{id}" ] ;
+    rr:predicateObjectMap [ rr:predicate <urn:product> ; rr:objectMap [ rml:reference "Name" ] ] .
+$$) IS NOT NULL;
+SELECT * FROM kb.sparql('SELECT ?s ?name { ?s <urn:product> ?name }') AS t(s text, name text);
+```

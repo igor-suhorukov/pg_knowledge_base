@@ -25,6 +25,7 @@ fn identifier(s: &str) -> EResult<String> {
 enum Form {
     Json,
     Xml,
+    Delimited(&'static str),
 }
 
 #[derive(Clone, Ord, PartialOrd, Eq, PartialEq)]
@@ -57,13 +58,20 @@ impl Source {
         let form = match form.as_str() {
             "http://semweb.mmlab.be/ns/ql#JSONPath" => Form::Json,
             "http://semweb.mmlab.be/ns/ql#XPath" => Form::Xml,
+            "http://semweb.mmlab.be/ns/ql#CSV" => Form::Delimited("csv"),
+            "http://semweb.mmlab.be/ns/ql#TSV" => Form::Delimited("tsv"),
             _ => return Err(nonconforming(format!("unsupported RML formulation {form}"))),
         };
         let column = reader.string(&node, &NamedNode::new_unchecked("urn:kb:column"))?
             .unwrap_or_else(|| "data".into());
-        let iterator = reader.string(&node, &iri("iterator"))?
-            .filter(|p| !p.is_empty())
-            .ok_or_else(|| nonconforming("missing rml:iterator"))?;
+        let iterator = reader.string(&node, &iri("iterator"))?.unwrap_or_default();
+        if matches!(form, Form::Delimited(_)) {
+            if !iterator.is_empty() && iterator != "row" {
+                return Err(nonconforming("a delimited source iterates over rows"));
+            }
+        } else if iterator.is_empty() {
+            return Err(nonconforming("missing rml:iterator"));
+        }
         if iterator.contains('\0') {
             return Err(nonconforming("NUL in rml:iterator"));
         }
@@ -86,6 +94,17 @@ impl Source {
             ));
         }
         let mut columns = vec!["1 AS rml_row".to_owned()];
+        if let Form::Delimited(fmt) = self.form {
+            for (name, alias) in fields {
+                columns.push(format!(
+                    "j.item OPERATOR(pg_catalog.->>) {} AS {alias}", literal(name)
+                ));
+            }
+            return Ok(format!(
+                "SELECT {} FROM {relation} AS s CROSS JOIN LATERAL \
+                 kb.delimited_rows(s.{column}, '{fmt}') AS j(item)", columns.join(", ")
+            ));
+        }
         for (name, alias) in fields {
             let path = if name.starts_with('$') {
                 name.clone()
