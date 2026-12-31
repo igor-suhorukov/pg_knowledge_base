@@ -567,6 +567,7 @@ dependencies = [
  "sparesults",
  "spareval",
  "spargebra",
+ "spargeo",
  "sparopt",
 ]
 
@@ -694,60 +695,60 @@ dependencies = [
 [[package]]
 name = "oxjsonld"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "json-event-parser",
  "oxiri",
  "oxrdf",
  "oxstr",
  "ryu-js",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "oxrdf"
 version = "0.4.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "oxilangtag",
  "oxiri",
  "oxsdatatypes",
  "oxstr",
  "rand",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "oxrdfio"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "oxjsonld",
  "oxrdf",
  "oxrdfxml",
  "oxttl",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "oxrdfxml"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "oxilangtag",
  "oxiri",
  "oxrdf",
  "oxstr",
  "quick-xml",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "oxsdatatypes"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -759,14 +760,14 @@ checksum = "8faa84984c3bafd6da70a5d11a2976aa3d6d7c5323fd780a31e50bc841909be1"
 [[package]]
 name = "oxttl"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "memchr",
  "oxilangtag",
  "oxiri",
  "oxrdf",
  "oxstr",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
@@ -1134,20 +1135,20 @@ dependencies = [
 [[package]]
 name = "sparesults"
 version = "0.4.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "json-event-parser",
  "memchr",
  "oxrdf",
  "oxstr",
  "quick-xml",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "spareval"
 version = "0.3.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "hex",
  "json-event-parser",
@@ -1163,40 +1164,40 @@ dependencies = [
  "sha2",
  "sparesults",
  "spargebra",
- "spargeo",
  "sparopt",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "spargebra"
 version = "0.5.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "chumsky",
  "logos",
  "oxiri",
  "oxrdf",
  "oxstr",
- "thiserror 2.0.21",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
 name = "spargeo"
 version = "0.6.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "geo",
  "geojson",
  "oxrdf",
  "oxstr",
+ "spareval",
  "wkt",
 ]
 
 [[package]]
 name = "sparopt"
 version = "0.4.0-dev"
-source = "git+https://github.com/oxigraph/oxigraph?rev=b5e679fdc61eb8917ee3847b2ada13af3855766a#b5e679fdc61eb8917ee3847b2ada13af3855766a"
+source = "git+https://github.com/oxigraph/oxigraph?rev=b3b209d73d7d600cc34ec31e77933054c92fb540#b3b209d73d7d600cc34ec31e77933054c92fb540"
 dependencies = [
  "oxrdf",
  "oxstr",

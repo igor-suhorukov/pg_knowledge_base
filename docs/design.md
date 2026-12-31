@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | PostgreSQL 19 | The official `postgres:19.0-trixie` image uses PGDG's `19.0-2.pgdg13+1` packages without assertions. The October measurements in §6 used `REL_19_STABLE` at `0f433a6b357` (19beta3) built with assertions. |
-| oxigraph | [`oxigraph/oxigraph` at `b5e679fdc61`](https://github.com/oxigraph/oxigraph/commit/b5e679fdc61eb8917ee3847b2ada13af3855766a) (2026-12-28, `0.6.0-dev`). Cargo fetches spargebra, sparopt, spareval, sparesults, oxrdf, oxrdfio and oxsdatatypes at that revision. The benchmark builds the CLI and server with RocksDB from the same checkout. |
+| oxigraph | [`oxigraph/oxigraph` at `b3b209d73d7`](https://github.com/oxigraph/oxigraph/commit/b3b209d73d7d600cc34ec31e77933054c92fb540) (2026-12-29, `0.6.0-dev`). Cargo fetches spargebra, sparopt, spareval, spargeo, sparesults, oxrdf, oxrdfio and oxsdatatypes at that revision. The benchmark builds the CLI and server with RocksDB from the same checkout. |
 | Ontop | [`ontop/ontop`](https://github.com/ontop/ontop) at `964dbb7` (2026-10-15): the W3C RDB2RDF test cases it carries (`test/rdb2rdf-compliance`), fetched by `test/run.sh` |
 | W3C rdf-tests | `202a74e`, the SPARQL test revision pinned by upstream Oxigraph |
 | pg_opentelemetry_probe | `github/pg_opentelemetry_probe` at `38a52ca` (2026-10-16): its extension API (`include/pg_otel_probe_api.h`, copied), and the probe and its agent built from a `git archive` of that commit for the `otel` leg |

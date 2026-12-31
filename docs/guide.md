@@ -276,7 +276,7 @@ to the caller's trace. See [tracing details](design.md#28-traces).
 ## Limits
 
 pg_knowledge_base 0.4 uses PostgreSQL for storage and
-[Oxigraph 0.6.0-dev at `b5e679fdc61`](https://github.com/oxigraph/oxigraph/tree/b5e679fdc61eb8917ee3847b2ada13af3855766a)
+[Oxigraph 0.6.0-dev at `b3b209d73d7`](https://github.com/oxigraph/oxigraph/tree/b3b209d73d7d600cc34ec31e77933054c92fb540)
 for SPARQL 1.1. The [engine build](../engine/Cargo.toml) enables `LATERAL`
 and `ADJUST`. RDF 1.2 triple terms and directional language strings are
 disabled.
@@ -366,8 +366,8 @@ runs `images`, `all` and `enginetest`. Only `otel` needs a local checkout of
 
 ### Updating Oxigraph
 
-The engine uses seven crates from the same upstream Oxigraph commit.
-To update them, change all seven `rev` values in `engine/Cargo.toml` and run
+The engine uses eight crates from the same upstream Oxigraph commit.
+To update them, change all eight `rev` values in `engine/Cargo.toml` and run
 `test/run.sh fetch`. Commit the resulting `engine/Cargo.lock` with the
 manifest. The build scripts fetch missing dependencies automatically, then
 build offline with the lockfile. The benchmark builds the Oxigraph CLI

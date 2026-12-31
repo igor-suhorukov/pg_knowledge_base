@@ -1,6 +1,6 @@
 # GeoSPARQL in PostgreSQL
 
-Version 0.3 includes Oxigraph's [GeoSPARQL 1.1 subset](https://github.com/oxigraph/oxigraph/tree/b5e679fdc61eb8917ee3847b2ada13af3855766a/lib/spargeo).
+Version 0.3 includes Oxigraph's [GeoSPARQL 1.1 subset](https://github.com/oxigraph/oxigraph/tree/b3b209d73d7d600cc34ec31e77933054c92fb540/lib/spargeo).
 Use spatial expressions in SPARQL queries and update conditions, including
 over [mapped rows](rml.md). No PostGIS installation or function registration
 is required.

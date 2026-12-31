@@ -10,8 +10,8 @@ use oxrdf::{GraphName, Literal, NamedNode, NamedOrBlankNode, Term, Triple, Varia
 use oxrdfio::RdfSerializer;
 use sparesults::{QueryResultsSerializer, QuerySolution};
 use spareval::{
-    QueryDatasetSpecification, QueryEvaluator, QueryExplanation, QueryResults, QuerySolutionIter,
-    QueryTripleIter,
+    ExpressionTerm, QueryDatasetSpecification, QueryEvaluator, QueryExplanation, QueryResults,
+    QuerySolutionIter, QueryTripleIter,
 };
 use spargebra::{Query, SparqlParser};
 
@@ -71,7 +71,7 @@ pub fn evaluator(host: Host, may_call: bool) -> EResult<QueryEvaluator> {
     if let Err(reason) = &*GEO_POOL {
         return Err(EngineError::internal(format!("initializing GeoSPARQL: {reason}")));
     }
-    let mut evaluator = QueryEvaluator::new();
+    let mut evaluator = spargeo::register_geosparql(QueryEvaluator::new());
     if may_call && host.has_scalars() {
         for row in host.sql_open(
             "SELECT iri, target::pg_catalog.oid::pg_catalog.text FROM kb.sparql_functions",
@@ -106,15 +106,18 @@ unsafe impl Send for PgFunction {}
 unsafe impl Sync for PgFunction {}
 
 impl PgFunction {
-    fn invoke(&self, args: &[Term]) -> Option<Term> {
+    fn invoke(&self, args: &[ExpressionTerm]) -> Option<ExpressionTerm> {
         assert_eq!(self.thread, std::thread::current().id());
-        let params: Vec<_> = args.iter().map(|t| kb_term(Some(t))).collect();
+        // KbTerm borrows the RDF strings until the scalar call returns.
+        let terms: Vec<Term> = args.iter().cloned().map(Term::from).collect();
+        let params: Vec<_> = terms.iter().map(|t| kb_term(Some(t))).collect();
         // PostgreSQL keeps any callback error and rethrows it on return.
         let (value, class) = self.host.scalar(self.oid, &params).ok()??;
-        Some(match r2rml::eval::natural_datatype(class) {
-            Some(dt) => Literal::new_typed_unchecked(value, NamedNode::new_unchecked(dt)).into(),
-            None => Literal::from(value).into(),
-        })
+        let literal = match r2rml::eval::natural_datatype(class) {
+            Some(dt) => Literal::new_typed_unchecked(value, NamedNode::new_unchecked(dt)),
+            None => Literal::from(value),
+        };
+        Some(Term::from(literal).into())
     }
 }
 

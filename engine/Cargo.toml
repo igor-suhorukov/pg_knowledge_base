@@ -3,7 +3,7 @@
 # libkb_engine.so (docs/design.md §2.2): oxigraph's SPARQL stack behind a C
 # ABI (include/kb_engine.h), loaded by the extension into a backend as it
 # first needs it.  oxigraph's crates are git dependencies on one commit of
-# its repository (the seven `rev`s below, moved together), fetched by cargo
+# its repository (the eight `rev`s below, moved together), fetched by cargo
 # (test/run.sh fetch) and recorded in Cargo.lock; the store itself (the
 # oxigraph crate, RocksDB) is not linked: PostgreSQL is the store.
 [package]
@@ -19,13 +19,14 @@ crate-type = ["cdylib"]
 path = "src/lib.rs"
 
 [dependencies]
-oxrdf = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["oxsdatatypes"] }
-oxsdatatypes = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
-oxrdfio = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
-spargebra = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["sep-0002", "sep-0006"] }
-sparopt = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
-spareval = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a", features = ["sep-0002", "sep-0006", "calendar-ext", "geosparql"] }
-sparesults = { git = "https://github.com/oxigraph/oxigraph", rev = "b5e679fdc61eb8917ee3847b2ada13af3855766a" }
+oxrdf = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540", features = ["oxsdatatypes"] }
+oxsdatatypes = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540" }
+oxrdfio = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540" }
+spargebra = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540", features = ["sep-0002", "sep-0006"] }
+sparopt = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540" }
+spareval = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540", features = ["sep-0002", "sep-0006", "calendar-ext"] }
+spargeo = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540" }
+sparesults = { git = "https://github.com/oxigraph/oxigraph", rev = "b3b209d73d7d600cc34ec31e77933054c92fb540" }
 oxiri = "0.3.1"
 oxstr = "0.2"
 siphasher = "1.0"
