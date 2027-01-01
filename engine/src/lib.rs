@@ -33,7 +33,7 @@ use crate::ffi::*;
 use crate::host::{Host, MappingRow};
 use crate::query::{DatasetOptions, KbQuery};
 
-const ABI_VERSION: u32 = 7;
+const ABI_VERSION: u32 = 8;
 
 static LIBRARY_VERSION: LazyLock<CString> = LazyLock::new(|| {
     CString::new(format!(
@@ -479,7 +479,7 @@ unsafe extern "C" fn kb_term_text(
 
 // The parsed term of the last term_parse(), whose strings it returned.
 thread_local! {
-    static PARSED: std::cell::RefCell<Option<Term>> = const { std::cell::RefCell::new(None) };
+    static PARSED: std::cell::RefCell<Option<(Term, query::TermScratch)>> = const { std::cell::RefCell::new(None) };
 }
 
 unsafe extern "C" fn kb_term_parse(
@@ -503,28 +503,9 @@ unsafe extern "C" fn kb_term_parse(
             *hashed = row.is_some();
             PARSED.with(|p| {
                 let mut p = p.borrow_mut();
-                *p = Some(parsed);
-                let t = p.as_ref().expect("just set");
-                *term = match t {
-                    Term::NamedNode(n) => KbTerm {
-                        kind: KB_TERM_IRI,
-                        value: KbStr::from_str(n.as_str()),
-                        datatype: KbStr::EMPTY,
-                        lang: KbStr::EMPTY,
-                    },
-                    Term::BlankNode(b) => KbTerm {
-                        kind: KB_TERM_BNODE,
-                        value: KbStr::from_str(b.as_str()),
-                        datatype: KbStr::EMPTY,
-                        lang: KbStr::EMPTY,
-                    },
-                    Term::Literal(l) => KbTerm {
-                        kind: KB_TERM_LITERAL,
-                        value: KbStr::from_str(l.value()),
-                        datatype: KbStr::from_str(l.datatype().as_str()),
-                        lang: l.language().map_or(KbStr::EMPTY, KbStr::from_str),
-                    },
-                };
+                *p = Some((parsed, query::TermScratch::default()));
+                let (t, scratch) = p.as_mut().expect("just set");
+                *term = scratch.term(Some(t));
             });
             Ok(())
         })

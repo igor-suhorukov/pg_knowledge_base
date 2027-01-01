@@ -3,7 +3,6 @@
 
 use oxrdf::{GraphName, Literal, Term};
 use sparesults::{QueryResultsParser, SliceQueryResultsParserOutput};
-use crate::query::kb_term;
 use oxrdfio::{RdfParser, RdfSerializer};
 use std::io::Write;
 
@@ -11,6 +10,7 @@ use crate::error::{EResult, EngineError};
 use crate::ffi::{KbError, KbHost, KbStr, guard};
 use crate::format::require_rdf_format;
 use crate::host::{Host, HostWriter};
+use crate::query::TermScratch;
 
 fn parser(format: &str, base: &str) -> EResult<RdfParser> {
     let mut parser = RdfParser::from_format(require_rdf_format(format)?);
@@ -96,10 +96,11 @@ pub unsafe extern "C" fn parse_results(
             let format = crate::format::require_results_format(format.as_str()?)?;
             let reader = QueryResultsParser::from_format(format);
             let syntax = |e: sparesults::QueryResultsSyntaxError| EngineError::syntax(e.to_string());
+            let mut scratch = TermScratch::default();
             match reader.for_slice(data.as_bytes()).map_err(syntax)? {
                 SliceQueryResultsParserOutput::Boolean(value) => {
                     let term = Term::Literal(Literal::from(value));
-                    host.parsed_solution(&[KbStr::from_str("result")], &[kb_term(Some(&term))])?;
+                    host.parsed_solution(&[KbStr::from_str("result")], &[scratch.term(Some(&term))])?;
                 }
                 SliceQueryResultsParserOutput::Solutions(rows) => {
                     let mut names = Vec::new();
@@ -108,9 +109,10 @@ pub unsafe extern "C" fn parse_results(
                         let row = row.map_err(syntax)?;
                         names.clear();
                         terms.clear();
+                        scratch.clear();
                         for (var, term) in row.iter() {
                             names.push(KbStr::from_str(var.as_str()));
-                            terms.push(kb_term(Some(term)));
+                            terms.push(scratch.term(Some(term)));
                         }
                         host.parsed_solution(&names, &terms)?;
                     }

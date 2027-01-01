@@ -6,10 +6,10 @@
  *	  §2.3).
  *
  *	text, varchar, char, name	a literal's lexical form, an IRI, "_:" and a
- *								blank node's label
+ *								blank node's label, a triple term in N-Triples
  *	json, jsonb					the term as SPARQL's JSON results write it:
- *								{"type": "uri" | "bnode" | "literal",
- *								 "value", "datatype", "xml:lang"}
+ *								{"type": "uri" | "bnode" | "literal" | "triple",
+ *								 "value", "datatype", "xml:lang", "its:dir"}
  *	numbers, boolean, dates,	the literal's value through the type's input
  *	times, timestamps			function: XML Schema's lexical forms are the
  *								ISO forms PostgreSQL reads, but for INF and
@@ -71,41 +71,64 @@ term_text(const KbTerm *term)
 }
 
 /* SPARQL's JSON results form of a term (sparesults/src/json.rs). */
+static void
+append_term_json(StringInfo s, const KbTerm *term)
+{
+	if (term->kind == KB_TERM_TRIPLE)
+	{
+		check_stack_depth();
+		appendStringInfoString(s, "{\"type\":\"triple\",\"value\":{\"subject\":");
+		append_term_json(s, &term->triple[0]);
+		appendStringInfoString(s, ",\"predicate\":");
+		append_term_json(s, &term->triple[1]);
+		appendStringInfoString(s, ",\"object\":");
+		append_term_json(s, &term->triple[2]);
+		appendStringInfoString(s, "}}");
+		return;
+	}
+	appendStringInfoString(s, "{\"type\": ");
+	switch (term->kind)
+	{
+		case KB_TERM_IRI:
+			appendStringInfoString(s, "\"uri\"");
+			break;
+		case KB_TERM_BNODE:
+			appendStringInfoString(s, "\"bnode\"");
+			break;
+		default:
+			appendStringInfoString(s, "\"literal\"");
+			break;
+	}
+	appendStringInfoString(s, ", \"value\": ");
+	escape_json_with_len(s, term->value.ptr ? term->value.ptr : "", (int) term->value.len);
+	if (term->kind == KB_TERM_LITERAL)
+	{
+		if (term->lang.len > 0)
+		{
+			appendStringInfoString(s, ", \"xml:lang\": ");
+			escape_json_with_len(s, term->lang.ptr, (int) term->lang.len);
+			if (term->direction.len > 0)
+			{
+				appendStringInfoString(s, ", \"its:dir\": ");
+				escape_json_with_len(s, term->direction.ptr, (int) term->direction.len);
+			}
+		}
+		else if (term->datatype.len > 0 && !str_eq(term->datatype, XSD "string"))
+		{
+			appendStringInfoString(s, ", \"datatype\": ");
+			escape_json_with_len(s, term->datatype.ptr, (int) term->datatype.len);
+		}
+	}
+	appendStringInfoChar(s, '}');
+}
+
 static char *
 term_json(const KbTerm *term)
 {
 	StringInfoData s;
 
 	initStringInfo(&s);
-	appendStringInfoString(&s, "{\"type\": ");
-	switch (term->kind)
-	{
-		case KB_TERM_IRI:
-			appendStringInfoString(&s, "\"uri\"");
-			break;
-		case KB_TERM_BNODE:
-			appendStringInfoString(&s, "\"bnode\"");
-			break;
-		default:
-			appendStringInfoString(&s, "\"literal\"");
-			break;
-	}
-	appendStringInfoString(&s, ", \"value\": ");
-	escape_json_with_len(&s, term->value.ptr ? term->value.ptr : "", (int) term->value.len);
-	if (term->kind == KB_TERM_LITERAL)
-	{
-		if (term->lang.len > 0)
-		{
-			appendStringInfoString(&s, ", \"xml:lang\": ");
-			escape_json_with_len(&s, term->lang.ptr, (int) term->lang.len);
-		}
-		else if (term->datatype.len > 0 && !str_eq(term->datatype, XSD "string"))
-		{
-			appendStringInfoString(&s, ", \"datatype\": ");
-			escape_json_with_len(&s, term->datatype.ptr, (int) term->datatype.len);
-		}
-	}
-	appendStringInfoChar(&s, '}');
+	append_term_json(&s, term);
 	return s.data;
 }
 
@@ -311,7 +334,8 @@ kb_term_datum(const KbTerm *term, Oid typid, int32 typmod, bool *isnull, const c
 					(errcode(ERRCODE_DATATYPE_MISMATCH),
 					 errmsg("column \"%s\" of type %s cannot hold the %s %s",
 							column, format_type_be(typid),
-							term->kind == KB_TERM_IRI ? "IRI" : "blank node", value)));
+							term->kind == KB_TERM_IRI ? "IRI" :
+							term->kind == KB_TERM_TRIPLE ? "triple term" : "blank node", value)));
 		}
 	}
 	value = kb_cstring(term->value);

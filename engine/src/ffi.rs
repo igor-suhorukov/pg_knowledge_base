@@ -35,6 +35,7 @@ pub const KB_TERM_NONE: i32 = 0;
 pub const KB_TERM_IRI: i32 = 1;
 pub const KB_TERM_BNODE: i32 = 2;
 pub const KB_TERM_LITERAL: i32 = 3;
+pub const KB_TERM_TRIPLE: i32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -43,6 +44,8 @@ pub struct KbTerm {
     pub value: KbStr,
     pub datatype: KbStr,
     pub lang: KbStr,
+    pub direction: KbStr,
+    pub triple: *const KbTerm,
 }
 
 #[repr(C)]

@@ -9,12 +9,11 @@
 //! A port of oxigraph's evaluator to this store's writer: Copyright (c) 2018
 //! Oxigraph developers, MIT OR Apache-2.0, used here under Apache-2.0.
 
-use oxrdf::{BlankNode, GraphName as OxGraphName, NamedOrBlankNode, Quad as OxQuad, Term as OxTerm};
-use rustc_hash::FxHashMap;
+use oxrdf::{GraphName as OxGraphName, Quad as OxQuad};
 use spareval::{DeleteInsertQuad, QueryDatasetSpecification};
 use spargebra::SparqlParser;
 use spargebra::algebra::GraphTarget;
-use spargebra::term::{GraphName, GroundQuad, GroundTerm, Quad, Term};
+use spargebra::term::{GraphName, GroundQuad};
 use spargebra::update::{
     ClearOperation, CreateOperation, DeleteDataOperation, DeleteInsertOperation, DropOperation,
     GraphUpdateOperation, InsertDataOperation, LoadOperation,
@@ -23,7 +22,7 @@ use spargebra::update::{
 use crate::error::{EResult, EngineError};
 use crate::ffi::*;
 use crate::host::Host;
-use crate::key::{self, fresh_blank_node};
+use crate::key;
 use crate::load;
 use crate::query::{self, DatasetOptions};
 use crate::writer::StoreWriter;
@@ -73,9 +72,14 @@ impl Evaluator<'_> {
     }
 
     fn eval_insert_data(&mut self, operation: &InsertDataOperation) -> EResult<()> {
-        let mut bnodes = FxHashMap::default();
+        let mut renamer = load::Renamer::default();
         for quad in &operation.data {
-            let quad = convert_quad(quad, &mut bnodes);
+            let quad = renamer.quad(OxQuad {
+                subject: quad.subject.clone(),
+                predicate: quad.predicate.clone(),
+                object: quad.object.clone(),
+                graph_name: graph_name(&quad.graph_name),
+            });
             self.writer.insert(&quad)?;
         }
         Ok(())
@@ -231,43 +235,18 @@ impl Evaluator<'_> {
     }
 }
 
-fn convert_blank_node(node: &BlankNode, bnodes: &mut FxHashMap<BlankNode, BlankNode>) -> BlankNode {
-    bnodes
-        .entry(node.clone())
-        .or_insert_with(fresh_blank_node)
-        .clone()
-}
-
-fn convert_quad(quad: &Quad, bnodes: &mut FxHashMap<BlankNode, BlankNode>) -> OxQuad {
-    OxQuad {
-        subject: match &quad.subject {
-            NamedOrBlankNode::NamedNode(subject) => subject.clone().into(),
-            NamedOrBlankNode::BlankNode(subject) => convert_blank_node(subject, bnodes).into(),
-        },
-        predicate: quad.predicate.clone(),
-        object: match &quad.object {
-            Term::NamedNode(object) => object.clone().into(),
-            Term::BlankNode(object) => convert_blank_node(object, bnodes).into(),
-            Term::Literal(object) => OxTerm::from(object.clone()),
-        },
-        graph_name: match &quad.graph_name {
-            GraphName::NamedNode(graph_name) => graph_name.clone().into(),
-            GraphName::DefaultGraph => OxGraphName::DefaultGraph,
-        },
-    }
-}
-
 fn convert_ground_quad(quad: &GroundQuad) -> OxQuad {
     OxQuad {
         subject: quad.subject.clone().into(),
         predicate: quad.predicate.clone(),
-        object: match &quad.object {
-            GroundTerm::NamedNode(object) => object.clone().into(),
-            GroundTerm::Literal(object) => object.clone().into(),
-        },
-        graph_name: match &quad.graph_name {
-            GraphName::NamedNode(graph_name) => graph_name.clone().into(),
-            GraphName::DefaultGraph => OxGraphName::DefaultGraph,
-        },
+        object: quad.object.clone().into(),
+        graph_name: graph_name(&quad.graph_name),
+    }
+}
+
+fn graph_name(name: &GraphName) -> OxGraphName {
+    match name {
+        GraphName::NamedNode(n) => n.clone().into(),
+        GraphName::DefaultGraph => OxGraphName::DefaultGraph,
     }
 }

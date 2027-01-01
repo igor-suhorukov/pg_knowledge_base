@@ -47,7 +47,8 @@ fn parser(format: RdfFormat, options: &LoadOptions) -> EResult<RdfParser> {
 
 /// Each blank node of a document a fresh one of the engine's, as a store
 /// keeps the documents it loads apart.
-struct Renamer {
+#[derive(Default)]
+pub(crate) struct Renamer {
     names: FxHashMap<BlankNode, BlankNode>,
 }
 
@@ -56,17 +57,28 @@ impl Renamer {
         self.names.entry(node).or_insert_with(fresh_blank_node).clone()
     }
 
-    fn quad(&mut self, quad: Quad) -> Quad {
+    fn object(&mut self, term: Term) -> Term {
+        match term {
+            Term::BlankNode(b) => self.node(b).into(),
+            Term::Triple(mut triple) => {
+                if let NamedOrBlankNode::BlankNode(b) = triple.subject {
+                    triple.subject = self.node(b).into();
+                }
+                triple.object = self.object(triple.object);
+                Term::Triple(triple)
+            }
+            other => other,
+        }
+    }
+
+    pub(crate) fn quad(&mut self, quad: Quad) -> Quad {
         Quad {
             subject: match quad.subject {
                 NamedOrBlankNode::BlankNode(b) => self.node(b).into(),
                 s => s,
             },
             predicate: quad.predicate,
-            object: match quad.object {
-                Term::BlankNode(b) => self.node(b).into(),
-                o => o,
-            },
+            object: self.object(quad.object),
             graph_name: match quad.graph_name {
                 GraphName::BlankNode(b) => self.node(b).into(),
                 g => g,
@@ -81,9 +93,7 @@ fn store_quads<E: Into<EngineError>>(
     options: &LoadOptions,
 ) -> EResult<u64> {
     let mut writer = StoreWriter::new(host, options.batch);
-    let mut renamer = Renamer {
-        names: FxHashMap::default(),
-    };
+    let mut renamer = Renamer::default();
     let mut n: u64 = 0;
     for quad in quads {
         let quad = renamer.quad(quad.map_err(Into::into)?);
@@ -156,7 +166,7 @@ fn externalize_batch(host: &Host, batch: &[InternalQuad<Tk>]) -> EResult<Vec<Qua
             let subject = match terms::externalize(host, &q.subject)? {
                 Term::NamedNode(n) => NamedOrBlankNode::from(n),
                 Term::BlankNode(b) => b.into(),
-                Term::Literal(_) => return Err(EngineError::internal("a literal subject in the store")),
+                _ => return Err(EngineError::internal("invalid subject in the store")),
             };
             let predicate = match terms::externalize(host, &q.predicate)? {
                 Term::NamedNode(n) => n,
@@ -168,7 +178,7 @@ fn externalize_batch(host: &Host, batch: &[InternalQuad<Tk>]) -> EResult<Vec<Qua
                 Some(g) => match terms::externalize(host, g)? {
                     Term::NamedNode(n) => n.into(),
                     Term::BlankNode(b) => b.into(),
-                    Term::Literal(_) => return Err(EngineError::internal("a literal graph name in the store")),
+                    _ => return Err(EngineError::internal("invalid graph name in the store")),
                 },
             };
             Ok(Quad {

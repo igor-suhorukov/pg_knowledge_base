@@ -110,7 +110,8 @@ impl PgFunction {
         assert_eq!(self.thread, std::thread::current().id());
         // KbTerm borrows the RDF strings until the scalar call returns.
         let terms: Vec<Term> = args.iter().cloned().map(Term::from).collect();
-        let params: Vec<_> = terms.iter().map(|t| kb_term(Some(t))).collect();
+        let mut scratch = TermScratch::default();
+        let params: Vec<_> = terms.iter().map(|t| scratch.term(Some(t))).collect();
         // PostgreSQL keeps any callback error and rethrows it on return.
         let (value, class) = self.host.scalar(self.oid, &params).ok()??;
         let literal = match r2rml::eval::natural_datatype(class) {
@@ -161,6 +162,7 @@ pub struct KbQuery {
     state: State,
     current: Current,
     row: Vec<KbTerm>,
+    scratch: TermScratch,
     explanation: Option<QueryExplanation>,
     /// SELECT, ASK, CONSTRUCT or DESCRIBE, for traces
     operation: &'static str,
@@ -173,29 +175,74 @@ const NONE_TERM: KbTerm = KbTerm {
     value: KbStr::EMPTY,
     datatype: KbStr::EMPTY,
     lang: KbStr::EMPTY,
+    direction: KbStr::EMPTY,
+    triple: std::ptr::null(),
 };
 
-pub(crate) fn kb_term(term: Option<&Term>) -> KbTerm {
-    match term {
-        None => NONE_TERM,
-        Some(Term::NamedNode(n)) => KbTerm {
-            kind: KB_TERM_IRI,
-            value: KbStr::from_str(n.as_str()),
-            datatype: KbStr::EMPTY,
-            lang: KbStr::EMPTY,
-        },
-        Some(Term::BlankNode(b)) => KbTerm {
-            kind: KB_TERM_BNODE,
-            value: KbStr::from_str(b.as_str()),
-            datatype: KbStr::EMPTY,
-            lang: KbStr::EMPTY,
-        },
-        Some(Term::Literal(l)) => KbTerm {
-            kind: KB_TERM_LITERAL,
-            value: KbStr::from_str(l.value()),
-            datatype: KbStr::from_str(l.datatype().as_str()),
-            lang: l.language().map_or(KbStr::EMPTY, KbStr::from_str),
-        },
+// Triple terms need both text for SQL and recursive bindings for JSON.
+// Box the components to keep their addresses stable until the row is consumed.
+#[derive(Default)]
+pub(crate) struct TermScratch(Vec<(String, Box<[KbTerm; 3]>)>);
+
+impl TermScratch {
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    pub(crate) fn term(&mut self, term: Option<&Term>) -> KbTerm {
+        self.binding(term, true)
+    }
+
+    fn binding(&mut self, term: Option<&Term>, top_level: bool) -> KbTerm {
+        match term {
+            None => NONE_TERM,
+            Some(Term::NamedNode(n)) => iri(n),
+            Some(Term::BlankNode(b)) => blank(b),
+            Some(Term::Literal(l)) => KbTerm {
+                kind: KB_TERM_LITERAL,
+                value: KbStr::from_str(l.value()),
+                datatype: KbStr::from_str(l.datatype().as_str()),
+                lang: l.language().map_or(KbStr::EMPTY, KbStr::from_str),
+                direction: match l.direction() {
+                    Some(oxrdf::BaseDirection::Ltr) => KbStr::from_str("ltr"),
+                    Some(oxrdf::BaseDirection::Rtl) => KbStr::from_str("rtl"),
+                    None => KbStr::EMPTY,
+                },
+                ..NONE_TERM
+            },
+            Some(t @ Term::Triple(triple)) => {
+                let parts = Box::new([
+                    subject(&triple.subject),
+                    iri(&triple.predicate),
+                    self.binding(Some(&triple.object), false),
+                ]);
+                // Nested bindings are only consumed as structured JSON.
+                let text = if top_level { t.to_string() } else { String::new() };
+                let binding = KbTerm {
+                    kind: KB_TERM_TRIPLE,
+                    value: KbStr::from_str(&text),
+                    triple: parts.as_ptr(),
+                    ..NONE_TERM
+                };
+                self.0.push((text, parts));
+                binding
+            }
+        }
+    }
+}
+
+fn iri(n: &NamedNode) -> KbTerm {
+    KbTerm { kind: KB_TERM_IRI, value: KbStr::from_str(n.as_str()), ..NONE_TERM }
+}
+
+fn blank(b: &oxrdf::BlankNode) -> KbTerm {
+    KbTerm { kind: KB_TERM_BNODE, value: KbStr::from_str(b.as_str()), ..NONE_TERM }
+}
+
+fn subject(node: &NamedOrBlankNode) -> KbTerm {
+    match node {
+        NamedOrBlankNode::NamedNode(n) => iri(n),
+        NamedOrBlankNode::BlankNode(b) => blank(b),
     }
 }
 
@@ -274,6 +321,7 @@ impl KbQuery {
             state,
             current: Current::Nothing,
             row: Vec::new(),
+            scratch: TermScratch::default(),
             explanation,
             operation,
             rows: 0,
@@ -293,6 +341,7 @@ impl KbQuery {
     /// The next row, its terms valid until the next call; None at the end.
     pub fn next_row(&mut self) -> EResult<Option<&[KbTerm]>> {
         self.row.clear();
+        self.scratch.clear();
         self.host.poll()?;
         self.current = match &mut self.state {
             State::Solutions(solutions) => match solutions.next() {
@@ -316,33 +365,15 @@ impl KbQuery {
             }
             Current::Solution(solution) => {
                 for value in solution.values() {
-                    self.row.push(kb_term(value.as_ref()));
+                    self.row.push(self.scratch.term(value.as_ref()));
                 }
             }
             Current::Triple(triple) => {
-                self.row.push(match &triple.subject {
-                    NamedOrBlankNode::NamedNode(n) => KbTerm {
-                        kind: KB_TERM_IRI,
-                        value: KbStr::from_str(n.as_str()),
-                        datatype: KbStr::EMPTY,
-                        lang: KbStr::EMPTY,
-                    },
-                    NamedOrBlankNode::BlankNode(b) => KbTerm {
-                        kind: KB_TERM_BNODE,
-                        value: KbStr::from_str(b.as_str()),
-                        datatype: KbStr::EMPTY,
-                        lang: KbStr::EMPTY,
-                    },
-                });
-                self.row.push(KbTerm {
-                    kind: KB_TERM_IRI,
-                    value: KbStr::from_str(triple.predicate.as_str()),
-                    datatype: KbStr::EMPTY,
-                    lang: KbStr::EMPTY,
-                });
-                self.row.push(kb_term(Some(&triple.object)));
+                self.row.push(subject(&triple.subject));
+                self.row.push(iri(&triple.predicate));
+                self.row.push(self.scratch.term(Some(&triple.object)));
             }
-            Current::Boolean(term) => self.row.push(kb_term(Some(term))),
+            Current::Boolean(term) => self.row.push(self.scratch.term(Some(term))),
         }
         self.rows += 1;
         Ok(Some(&self.row))

@@ -2177,6 +2177,9 @@ fn keyable(p: &Pattern, role: usize) -> bool {
 /// language, an integer and a boolean as their canonical lexical forms; None
 /// for any other, whose lexical forms may differ for one value
 fn literal_key(l: &Literal) -> Option<(String, String)> {
+    if l.direction().is_some() {
+        return None;
+    }
     if let Some(language) = l.language() {
         return Some((format!("L@{}", language.to_ascii_lowercase()), l.value().to_owned()));
     }

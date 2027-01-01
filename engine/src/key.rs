@@ -19,7 +19,7 @@
 //!
 //! The layout is the store's format: changing it changes every key.
 
-use oxrdf::{BlankNode, Literal, NamedNode, Term};
+use oxrdf::{BaseDirection, BlankNode, Literal, NamedNode, Term};
 use oxsdatatypes::{
     Boolean, Date, DateTime, DayTimeDuration, Decimal, Double, Duration, Float, GDay, GMonth,
     GMonthDay, GYear, GYearMonth, Integer, Time, YearMonthDuration,
@@ -60,6 +60,10 @@ pub const TAG_DURATION: u8 = 0x17;
 pub const TAG_YEARMONTHDURATION: u8 = 0x18;
 pub const TAG_DAYTIMEDURATION: u8 = 0x19;
 
+pub const TAG_TRIPLE: u8 = 0x1A;
+pub const TAG_LANG_LTR: u8 = 0x1B;
+pub const TAG_LANG_RTL: u8 = 0x1C;
+
 pub const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
 pub const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
 
@@ -80,6 +84,7 @@ pub fn is_hashed(key: &Key) -> bool {
     matches!(
         key[0],
         TAG_IRI | TAG_BNODE_HASH | TAG_STRING_HASH | TAG_LANG_HASH | TAG_TYPED_HASH
+            | TAG_TRIPLE | TAG_LANG_LTR | TAG_LANG_RTL
     )
 }
 
@@ -392,6 +397,16 @@ fn canonical_datatype(datatype: &str) -> &str {
 pub fn literal_key(literal: &Literal) -> (Key, Option<DictRow>) {
     let value = literal.value();
     if let Some(language) = literal.language() {
+        if let Some(direction) = literal.direction() {
+            let tag = match direction {
+                BaseDirection::Ltr => TAG_LANG_LTR,
+                BaseDirection::Rtl => TAG_LANG_RTL,
+            };
+            return (
+                hashed(tag, &[language.as_bytes(), &[0], value.as_bytes()]),
+                Some(DictRow { value: value.to_owned(), extra: language.to_owned() }),
+            );
+        }
         return lang_string_key(value, language);
     }
     let datatype = literal.datatype().as_str();
@@ -412,6 +427,12 @@ pub fn term_key(term: &Term) -> (Key, Option<DictRow>) {
         Term::NamedNode(node) => named_node_key(node),
         Term::BlankNode(node) => blank_node_key(node),
         Term::Literal(literal) => literal_key(literal),
+        Term::Triple(_) => {
+            // Keep the whole term in one row so its components need no
+            // dictionary references or separate lifetime management.
+            let value = term.to_string();
+            (hashed(TAG_TRIPLE, &[value.as_bytes()]), Some(DictRow { value, extra: String::new() }))
+        }
     }
 }
 
@@ -529,6 +550,14 @@ pub fn hashed_term(key: &Key, value: &str, extra: &str) -> Option<Term> {
         TAG_LANG_HASH => {
             Literal::new_language_tagged_unchecked(value.to_owned(), extra.to_owned()).into()
         }
+        TAG_TRIPLE => match value.parse().ok()? {
+            term @ Term::Triple(_) => term,
+            _ => return None,
+        },
+        TAG_LANG_LTR | TAG_LANG_RTL => {
+            let direction = if key[0] == TAG_LANG_LTR { BaseDirection::Ltr } else { BaseDirection::Rtl };
+            Literal::new_directional_language_tagged_unchecked(value.to_owned(), extra.to_owned(), direction).into()
+        }
         TAG_TYPED_HASH => {
             Literal::new_typed_unchecked(value.to_owned(), NamedNode::new_unchecked(extra.to_owned()))
                 .into()
@@ -563,6 +592,24 @@ mod tests {
         match row {
             Some(row) => hashed_term(&key, &row.value, &row.extra).unwrap(),
             None => inline_term(&key).unwrap(),
+        }
+    }
+
+    #[test]
+    fn rdf12_dictionary_roundtrip() {
+        let mut keys = std::collections::HashSet::new();
+        for text in [
+            r#""cat"@en"#,
+            r#""cat"@en--ltr"#,
+            r#""cat"@en--rtl"#,
+            r#"<<( <urn:s> <urn:p> "cat"@en--rtl )>>"#,
+            r#"<<( _:b <urn:p> <<( <urn:s> <urn:p> "cat"@en--rtl )>> )>>"#,
+        ] {
+            let term: Term = text.parse().unwrap();
+            let (key, row) = term_key(&term);
+            assert!(keys.insert(key));
+            assert_eq!(is_hashed(&key), row.is_some());
+            assert_eq!(roundtrip(term.clone()), term);
         }
     }
 

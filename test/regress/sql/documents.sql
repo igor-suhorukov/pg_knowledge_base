@@ -27,6 +27,26 @@ BEGIN
 EXCEPTION WHEN invalid_parameter_value THEN NULL;
 END $$;
 
+-- Round-trip RDF 1.2 terms through the document and result parsers.
+DO $$
+DECLARE
+    doc text := '<urn:r> <urn:p> <<( <urn:s> <urn:p> "cat"@en--rtl )>> .';
+    fmt text;
+    result jsonb;
+BEGIN
+    FOREACH fmt IN ARRAY ARRAY['ttl', 'nt', 'rdfxml'] LOOP
+        IF (SELECT array_agg(t) FROM kb.parse(kb.convert(doc, 'ttl', fmt), fmt) t)
+           IS DISTINCT FROM (SELECT array_agg(t) FROM kb.parse(doc) t) THEN
+            RAISE EXCEPTION 'RDF 1.2 round-trip failed for %', fmt;
+        END IF;
+    END LOOP;
+    SELECT b INTO STRICT result FROM kb.parse_results(kb.sparql_text(
+        'SELECT (TRIPLE(<urn:s>, <urn:p>, "cat"@en--rtl) AS ?t) WHERE {}', 'json'), 'json') b;
+    IF result#>>'{t,value,object,its:dir}' IS DISTINCT FROM 'rtl' THEN
+        RAISE EXCEPTION 'lost direction in SPARQL JSON: %', result;
+    END IF;
+END $$;
+
 SELECT kb.validate('<s> <p> "ok" .','ttl','https://example.org/'),
        kb.validate('<urn:s> <urn:p> "ok" . broken'),
        kb.validate('{"@id":', 'jsonld'), kb.validate('<bad>', 'rdfxml'),

@@ -266,12 +266,13 @@ pub(crate) enum Bind {
     Columns(Vec<(ColRef, Vec<String>)>),
 }
 
-fn term_type_of(term: &Term) -> TermType {
-    match term {
+fn term_type_of(term: &Term) -> Option<TermType> {
+    Some(match term {
+        Term::Triple(_) => return None,
         Term::NamedNode(_) => TermType::Iri,
         Term::BlankNode(_) => TermType::BlankNode,
         Term::Literal(_) => TermType::Literal,
-    }
+    })
 }
 
 /// Captures of a template matched against a string: a column's value, or
@@ -366,7 +367,7 @@ impl Context<'_> {
                 Bind::Never
             };
         }
-        if term_type_of(term) != map.term_type {
+        if term_type_of(term) != Some(map.term_type) {
             return Bind::Never;
         }
         match (&map.value, term) {
@@ -382,7 +383,7 @@ impl Context<'_> {
             (CValue::Column(c), Term::Literal(l)) => {
                 let class = self.class(*c);
                 let expected_datatype = if let Some(language) = &map.language {
-                    if l.language() != Some(language.as_str()) {
+                    if l.direction().is_some() || l.language() != Some(language.as_str()) {
                         return Bind::Never;
                     }
                     None
@@ -439,7 +440,7 @@ impl Context<'_> {
                 Bind::Never
             }
             (CValue::Template(parts), Term::Literal(l)) => {
-                if l.language() != map.language.as_deref() {
+                if l.direction().is_some() || l.language() != map.language.as_deref() {
                     return Bind::Never;
                 }
                 match match_template(parts, l.value(), false) {

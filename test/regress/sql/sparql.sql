@@ -124,3 +124,48 @@ BEGIN
 END
 $test$;
 ROLLBACK;
+
+-- RDF 1.2 dictionary reads, SPARQL expressions and SQL bindings.
+BEGIN;
+DO $test$
+DECLARE
+    binding record;
+    q text := 'VERSION "1.2" SELECT ?t ?o (LANGDIR(?o) AS ?dir)
+               WHERE { GRAPH <urn:g> {
+                   <urn:r> <urn:reifies> ?t, <<( <urn:s> <urn:p> ?o )>> .
+                   FILTER(sameTerm(?t, TRIPLE(<urn:s>, <urn:p>, ?o)))
+               } }';
+BEGIN
+    PERFORM kb.load('<urn:r> <urn:reifies> <<( <urn:s> <urn:p> "cat"@en--rtl )>> .
+                     <urn:s> <urn:p> "cat"@en, "cat"@en--ltr, "cat"@en--rtl .',
+                    'turtle', 'urn:g');
+    SELECT * INTO STRICT binding FROM kb.sparql(q) AS t(t jsonb, o jsonb, dir text);
+    IF binding.dir IS DISTINCT FROM 'rtl'
+       OR binding.t->>'type' IS DISTINCT FROM 'triple'
+       OR binding.t#>'{value,object}' IS DISTINCT FROM binding.o
+       OR binding.o->>'its:dir' IS DISTINCT FROM 'rtl'
+       OR binding.t IS DISTINCT FROM kb.sparql_json(q)#>'{results,bindings,0,t}' THEN
+        RAISE EXCEPTION 'incorrect RDF 1.2 binding: %', binding;
+    END IF;
+    IF (SELECT count(*) FROM kb.sparql(
+        'SELECT ?o WHERE { GRAPH <urn:g> { <urn:s> <urn:p> ?o } }') AS t(o text)) <> 3 THEN
+        RAISE EXCEPTION 'directional literal keys collided';
+    END IF;
+    PERFORM kb.sparql_update('INSERT DATA {
+        _:b <urn:nested> <<( _:b <urn:p> <<( <urn:s> <urn:p> _:b )>> )>>
+    }');
+    SELECT * INTO STRICT binding FROM kb.sparql(
+        'SELECT ?b ?t WHERE { ?b <urn:nested> ?t }') AS t(b jsonb, t jsonb);
+    IF binding.t#>'{value,subject}' IS DISTINCT FROM binding.b
+       OR binding.t#>'{value,object,value,object}' IS DISTINCT FROM binding.b THEN
+        RAISE EXCEPTION 'nested blank node identity lost: %', binding;
+    END IF;
+    PERFORM kb.sparql_update('DELETE DATA { GRAPH <urn:g> {
+        <urn:r> <urn:reifies> <<( <urn:s> <urn:p> "cat"@en--rtl )>>
+    } }');
+    IF EXISTS (SELECT FROM kb.sparql(q) AS t(t text)) THEN
+        RAISE EXCEPTION 'triple term survived DELETE DATA';
+    END IF;
+END
+$test$;
+ROLLBACK;

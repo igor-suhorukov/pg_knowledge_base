@@ -96,6 +96,7 @@ impl Reader<'_> {
             Term::NamedNode(n) => Ok(n.into()),
             Term::BlankNode(b) => Ok(b.into()),
             Term::Literal(l) => Err(nonconforming(format!("{what} is the literal {l}"))),
+            Term::Triple(_) => Err(nonconforming(format!("{what} is a triple term"))),
         }
     }
 
@@ -175,6 +176,7 @@ impl Reader<'_> {
                     Term::BlankNode(_) => {
                         return Err(nonconforming("a constant blank node"));
                     }
+                    Term::Triple(_) => return Err(nonconforming("a constant triple term")),
                     Term::Literal(_) => TermType::Literal,
                 };
                 if declared.is_some_and(|d| d != own) {

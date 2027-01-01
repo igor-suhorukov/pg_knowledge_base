@@ -204,6 +204,7 @@ fn constant(term: Term) -> CMap {
     let key = key::term_key(&term).0;
     let term_type = match &term {
         Term::Literal(_) => TermType::Literal,
+        Term::Triple(_) => unreachable!("R2RML disallows triple constants"),
         Term::BlankNode(_) => TermType::BlankNode,
         Term::NamedNode(_) => TermType::Iri,
     };
@@ -532,6 +533,11 @@ impl Writer {
                 self.0.push(1);
                 self.str(b.as_str());
             }
+            Term::Triple(_) => unreachable!("R2RML disallows triple constants"),
+            Term::Literal(l) if l.direction().is_some() => {
+                self.0.push(4);
+                self.str(&t.to_string());
+            }
             Term::Literal(l) => match l.language() {
                 Some(language) => {
                     self.0.push(2);
@@ -636,10 +642,12 @@ impl Reader<'_> {
                 let value = self.string()?;
                 Literal::new_language_tagged_unchecked(value, self.string()?).into()
             }
-            _ => {
+            4 => self.string()?.parse().ok()?,
+            3 => {
                 let value = self.string()?;
                 Literal::new_typed_unchecked(value, NamedNode::new_unchecked(self.string()?)).into()
             }
+            _ => return None,
         })
     }
 

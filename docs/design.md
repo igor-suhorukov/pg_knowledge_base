@@ -110,8 +110,8 @@ A query is parsed, optimized and evaluated as oxigraph's store does it (`engine/
 
 | Column type | Value |
 |---|---|
-| `text`, `varchar`, `char`, `name` | a literal's lexical form, an IRI, a blank node's `_:label` |
-| `json`, `jsonb` | the term as SPARQL's JSON results write it: `{"type", "value", "datatype", "xml:lang"}` |
+| `text`, `varchar`, `char`, `name` | a literal's lexical form, an IRI, a blank node's `_:label`, a triple term's `<<( s p o )>>` |
+| `json`, `jsonb` | the SPARQL JSON binding, including nested triple components and `its:dir` for directional literals |
 | numbers, `boolean`, `date`, `time`, `timestamp`, `timestamptz` | the literal's value by the type's input function; XML Schema's `INF` and `-INF`, a date's time zone and a negative duration adapted |
 | `interval` | an `xsd:duration` |
 | `bytea` | an `xsd:hexBinary`'s or `xsd:base64Binary`'s bytes, any other value's UTF-8 |
@@ -248,6 +248,8 @@ A key is 16 bytes computed from its term alone (`engine/src/key.rs`), its first 
 | `07`, `08` | a language-tagged literal: value and tag in 13 bytes, or longer | both inline, or the hash |
 | `09` | a literal of another datatype, or a value too large to inline | the hash of its canonical form |
 | `0A`--`19` | `xsd:boolean`, `float`, `double`, `integer` (and the types derived from it), `decimal`, `dateTime`, `time`, `date`, `gYearMonth`, `gYear`, `gMonthDay`, `gDay`, `gMonth`, `duration`, `yearMonthDuration`, `dayTimeDuration` | the value as oxsdatatypes encodes it, shortened |
+| `1A` | an RDF 1.2 triple term | the hash of its N-Triples spelling, stored as one dictionary value |
+| `1B`, `1C` | a directional string, left-to-right or right-to-left | the hash of language and value, with direction in the tag |
 
 Equal terms have equal keys and nothing else does, but for a hash collision -- some 2^-60 for a billion terms. So the evaluator joins on keys, and a key computed for a query's constant, a value the evaluator computes or a term an R2RML row makes matches the store's without a lookup; the dictionary only turns keys back into terms.
 

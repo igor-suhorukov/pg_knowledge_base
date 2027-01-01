@@ -47,7 +47,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define KB_ABI_VERSION		7
+#define KB_ABI_VERSION		8
 
 /* Status codes of the entry points */
 #define KB_OK					0
@@ -89,7 +89,8 @@ typedef struct KbStr
 #define KB_TERM_NONE		0	/* unbound, or not found */
 #define KB_TERM_IRI			1
 #define KB_TERM_BNODE		2	/* value: the label, without "_:" */
-#define KB_TERM_LITERAL		3	/* datatype: always set; lang: rdf:langString's */
+#define KB_TERM_LITERAL		3	/* datatype: always set; lang: language tag */
+#define KB_TERM_TRIPLE		4	/* value: N-Triples spelling */
 
 typedef struct KbTerm
 {
@@ -97,6 +98,8 @@ typedef struct KbTerm
 	KbStr		value;
 	KbStr		datatype;
 	KbStr		lang;
+	KbStr		direction;
+	const struct KbTerm *triple;	/* subject, predicate, object */
 } KbTerm;
 
 /* A dictionary row: a hashed key's term (kb.terms) */

@@ -22,10 +22,10 @@ make PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config install-engine \
 ```
 
 Run `CREATE EXTENSION` as a superuser in each database that needs it.
-To upgrade from 0.1 or 0.2, install both matching libraries, restart any
-server preloading the extension and reconnect. The 0.3 to 0.4 update only
-adds SQL functions. After installing the extension files, run
-`ALTER EXTENSION pg_knowledge_base UPDATE TO '0.4'` in each database.
+When upgrading, install both matching libraries, restart any server
+preloading the extension and reconnect. RDF 1.2 bindings require engine
+ABI 8. Existing term keys stay valid. For an extension older than 0.4,
+run `ALTER EXTENSION pg_knowledge_base UPDATE TO '0.4'` in each database.
 
 See [document functions](documents.md) to process RDF without loading it or
 [extract values from XML columns](documents.md#kbxpath_value).
@@ -68,7 +68,7 @@ SELECT kb.sparql_update('PREFIX foaf: <http://xmlns.com/foaf/0.1/>
 ```
 
 Match SQL column names to SPARQL variables and choose a compatible SQL type.
-Use `jsonb` to preserve the full RDF term, including language and datatype.
+Use `jsonb` to preserve the full RDF term, including language, direction and datatype.
 `ASK` returns one column named `result`. `CONSTRUCT` and `DESCRIBE` return
 `subject`, `predicate` and `object`. See the [SQL reference](design.md#23-the-sql-functions)
 for output formats and options.
@@ -277,9 +277,9 @@ to the caller's trace. See [tracing details](design.md#28-traces).
 
 pg_knowledge_base 0.4 uses PostgreSQL for storage and
 [Oxigraph 0.6.0-dev at `b3b209d73d7`](https://github.com/oxigraph/oxigraph/tree/b3b209d73d7d600cc34ec31e77933054c92fb540)
-for SPARQL 1.1. The [engine build](../engine/Cargo.toml) enables `LATERAL`
-and `ADJUST`. RDF 1.2 triple terms and directional language strings are
-disabled.
+for SPARQL 1.1. The [engine build](../engine/Cargo.toml) also enables
+Oxigraph's RDF 1.2 and SPARQL 1.2 features, including triple terms,
+directional language strings, `LATERAL` and `ADJUST`.
 
 ### SPARQL and RDF
 
