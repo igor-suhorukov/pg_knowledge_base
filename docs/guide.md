@@ -4,6 +4,27 @@
 [SHACL](#validate-a-catalog-before-publication) · [Endpoint](#the-endpoint) ·
 [Tracing](#traces) · [Limits](#limits) · [Build and test](#building-and-testing)
 
+## Install a Linux release
+
+For PostgreSQL 19 on Debian 13 (trixie), choose the files for your server
+from [Releases](https://github.com/igor-suhorukov/pg_knowledge_base/releases).
+Run `dpkg --print-architecture` to identify the Debian architecture.
+
+| Server | Debian package | Linux archive |
+| --- | --- | --- |
+| x86-64 | `postgresql-19-pg-knowledge-base_VERSION-1_amd64.deb` | `pg_knowledge_base-VERSION-pg19-linux-x86_64.tar.gz` |
+| ARM64 | `postgresql-19-pg-knowledge-base_VERSION-1_arm64.deb` | `pg_knowledge_base-VERSION-pg19-linux-arm64.tar.gz` |
+
+Both formats include the server module, Rust engine, control file and SQL
+scripts. From the download directory, install the Debian package with
+`sudo apt install ./PACKAGE.deb` or extract the archive with
+`sudo tar -xzf ARCHIVE.tar.gz -C /`. Substitute the downloaded filename.
+The archive uses the Debian PostgreSQL directory layout under `/usr`.
+
+For a new installation, connect as a database superuser and run
+`CREATE EXTENSION pg_knowledge_base;`. For an existing installation, follow
+the [upgrade steps](#install-from-source) below.
+
 ## Install from source
 
 To use the extension on an existing PostgreSQL 19 server, build the engine

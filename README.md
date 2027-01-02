@@ -70,6 +70,7 @@ The next query picks up the new contacts without reloading the graph.
 
 ## Documentation
 
+[Linux packages](docs/guide.md#install-a-linux-release) ·
 [Install from source](docs/guide.md#install-from-source) ·
 [User guide](docs/guide.md) · [SQL reference](docs/design.md#23-the-sql-functions) ·
 [Parse and convert RDF](docs/documents.md) · [SQL functions in SPARQL](docs/functions.md) ·

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Linux packages
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    if: ${{ !github.event.release.prerelease }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      KB_PG_TAG: 19.0-trixie
+    steps:
+      - name: Require a version tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The release tag must have the form vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/pg_accel/pg_knowledge_base/cargo
+          key: cargo-${{ matrix.arch }}-${{ hashFiles('engine/Cargo.toml', 'engine/Cargo.lock') }}
+          restore-keys: cargo-${{ matrix.arch }}-
+
+      - name: Build the release engine
+        run: |
+          test/run.sh engine
+          git diff --exit-code -- engine/Cargo.lock
+
+      - name: Package PostgreSQL 19 for Debian 13 ${{ matrix.arch }}
+        run: |
+          export KB_WORK="$RUNNER_TEMP/packages"
+          mkdir -p "$KB_WORK"
+          export KB_UID KB_GID
+          KB_UID=$(id -u)
+          KB_GID=$(id -g)
+          docker compose -f docker/compose.yml --profile run run --rm -T vanilla \
+            bash /src/docker/package.sh "${GITHUB_REF_NAME#v}" "${{ matrix.arch }}"
+
+      - name: Install and query each package on a fresh server
+        run: |
+          for file in "$RUNNER_TEMP/packages"/*.deb "$RUNNER_TEMP/packages"/*.tar.gz; do
+            docker run --rm --network none --entrypoint bash \
+              -v "$RUNNER_TEMP/packages:/packages:ro" -v "$PWD/docker/test-package.sh:/test-package.sh:ro" \
+              "postgres:$KB_PG_TAG" /test-package.sh "/packages/$(basename "$file")"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pg_knowledge_base-linux-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/packages/*.deb
+            ${{ runner.temp }}/packages/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: pg_knowledge_base-linux-*
+          merge-multiple: true
+      - name: Attach Debian and Linux packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          gh release upload "$GITHUB_REF_NAME" \
+            postgresql-19-pg-knowledge-base_"${version}"-1_{amd64,arm64}.deb \
+            pg_knowledge_base-"${version}"-pg19-linux-{x86_64,arm64}.tar.gz \
+            --repo "$GITHUB_REPOSITORY"
