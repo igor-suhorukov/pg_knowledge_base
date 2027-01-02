@@ -109,4 +109,6 @@ jobs:
           ARTIFACT_ID: ${{ needs.wasm.outputs.artifact-id }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > pg_knowledge_base-wasm.zip
-          gh release upload "$GITHUB_REF_NAME" pg_knowledge_base-wasm.zip --repo "$GITHUB_REPOSITORY"
+          unzip -j pg_knowledge_base-wasm.zip build/pg_knowledge_base.tar.gz
+          gh release upload "$GITHUB_REF_NAME" pg_knowledge_base.tar.gz pg_knowledge_base-wasm.zip \
+            --repo "$GITHUB_REPOSITORY"
