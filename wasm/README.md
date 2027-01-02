@@ -11,7 +11,15 @@ The Rust build uses `panic=abort` to avoid importing an exception tag from
 the main module. An internal Rust panic can terminate the instance. Ordinary
 query errors still return through the extension's error API.
 
-## Build
+## GitHub Actions
+
+The [PGlite WASM workflow](../.github/workflows/wasm.yml) runs on pushes,
+pull requests and manual dispatch. After the Node.js smoke test passes,
+download `pg_knowledge_base-wasm` from the run's **Artifacts** section.
+Extract the ZIP into `wasm/` to use the example below. Keep the inner
+`build/pg_knowledge_base.tar.gz` compressed for PGlite.
+
+## Local build
 
 Use Rust 1.99 or later, Emscripten 6.0.13 on PATH, Node.js 20 or later,
 and the PostgreSQL 19 source tree from PGlite 0.6.4's `postgres-pglite`

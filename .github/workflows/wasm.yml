@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: Apache-2.0
+name: PGlite WASM
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      # Match the postgres-pglite submodule and runtime from PGlite 0.6.4.
+      - uses: actions/checkout@v5
+        with:
+          repository: electric-sql/postgres-pglite
+          ref: a5f2d6306bee8a585d2fc550925edde5437a7de2
+          path: postgres-pglite
+          persist-credentials: false
+
+      - uses: actions/checkout@v5
+        with:
+          repository: emscripten-core/emsdk
+          ref: edd18ad591c79d6dd4ab74a718caca49d21d8fa2
+          path: emsdk
+          persist-credentials: false
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison flex perl make
+          rustup toolchain install 1.99.0 --profile minimal --target wasm32-unknown-emscripten
+          rustup override set 1.99.0
+          ./emsdk/emsdk install 6.0.13
+          ./emsdk/emsdk activate 6.0.13
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: wasm-cargo-${{ runner.os }}-${{ hashFiles('engine/Cargo.toml', 'engine/Cargo.lock') }}
+
+      - name: Generate PostgreSQL 19 headers
+        working-directory: postgres-pglite
+        run: |
+          source ../emsdk/emsdk_env.sh
+          CFLAGS="-m32 -fPIC -D__PGLITE__ -O2 -sSUPPORT_LONGJMP=emscripten" \
+            emconfigure ./configure ac_cv_exeext=.js --host=wasm32-unknown-emscripten \
+            --disable-spinlocks --disable-largefile --without-readline --without-icu \
+            --without-zlib --with-template=emscripten --prefix=/pglite
+          emmake make -C src/backend generated-headers
+
+      - name: Build extension bundle
+        run: |
+          source emsdk/emsdk_env.sh
+          bash wasm/build.sh postgres-pglite
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Test against PGlite 0.6.4
+        working-directory: wasm
+        run: |
+          npm install --no-save --no-package-lock @electric-sql/pglite@0.6.4
+          npm test
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pg_knowledge_base-wasm
+          path: |
+            wasm/index.js
+            wasm/build/pg_knowledge_base.tar.gz
+          if-no-files-found: error
+          compression-level: 0
