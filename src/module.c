@@ -23,18 +23,26 @@
 #include "utils/guc.h"
 
 #include "pg_knowledge_base.h"
+#ifndef KB_PGLITE
 #include "endpoint/endpoint.h"
+#endif
 
 PG_MODULE_MAGIC_EXT(
 					.name = "pg_knowledge_base",
 					.version = KB_VERSION
 );
 
+#ifndef KB_PGLITE
 char	   *kb_engine_library = NULL;
+#endif
 bool		kb_union_default_graph = false;
 bool		kb_with_mappings = true;
 bool		kb_r2rml_pushdown = true;
+#ifdef KB_PGLITE
+bool		kb_r2rml_cache = false;
+#else
 bool		kb_r2rml_cache = true;
+#endif
 bool		kb_statistics = true;
 int			kb_load_batch = 8192;
 int			kb_engine_memory_limit = 1024 * 1024;
@@ -43,6 +51,7 @@ int			kb_term_cache_entries = 65536;
 static void
 define_settings(void)
 {
+#ifndef KB_PGLITE
 	DefineCustomStringVariable("kb.engine_library",
 							   "The knowledge base engine library.",
 							   NULL,
@@ -50,6 +59,7 @@ define_settings(void)
 							   "$libdir/libkb_engine.so",
 							   PGC_SUSET, 0,
 							   NULL, NULL, NULL);
+#endif
 	DefineCustomBoolVariable("kb.union_default_graph",
 							 "SPARQL's default graph is the union of every graph.",
 							 "Off, the default: the store's default graph alone, as oxigraph's.",
@@ -73,6 +83,13 @@ define_settings(void)
 							 true,
 							 PGC_USERSET, 0,
 							 NULL, NULL, NULL);
+#ifdef KB_PGLITE
+	/* A single backend keeps its mappings in memory. */
+	DefineCustomBoolVariable("kb.r2rml_cache",
+							 "The shared mapping file cache is disabled in PGlite.",
+							 NULL, &kb_r2rml_cache, false,
+							 PGC_INTERNAL, 0, NULL, NULL, NULL);
+#else
 	DefineCustomBoolVariable("kb.r2rml_cache",
 							 "A backend reads R2RML's compiled mappings from files other backends wrote.",
 							 "A mapping compiled is kept in pg_stat_tmp/pg_knowledge_base under its database, "
@@ -82,6 +99,7 @@ define_settings(void)
 							 true,
 							 PGC_USERSET, 0,
 							 NULL, NULL, NULL);
+#endif
 	DefineCustomBoolVariable("kb.statistics",
 							 "SPARQL's optimizer estimates its patterns' quads by the store and the mappings.",
 							 "A pattern's quads counted in the store up to a bound, then estimated by PostgreSQL's "
@@ -114,7 +132,9 @@ define_settings(void)
 							65536, 1024, INT_MAX / 2,
 							PGC_USERSET, 0,
 							NULL, NULL, NULL);
+#ifndef KB_PGLITE
 	kb_endpoint_define_settings();
+#endif
 	kb_trace_define_settings();
 }
 
@@ -123,9 +143,26 @@ _PG_init(void)
 {
 	define_settings();
 	MarkGUCPrefixReserved("kb");
+#ifndef KB_PGLITE
 	if (process_shared_preload_libraries_in_progress)
 	{
 		kb_endpoint_register();
 		kb_trace_init();
 	}
+#endif
 }
+
+#ifdef KB_PGLITE
+/* Keep the SQL installation and upgrade path common to both builds. */
+PG_FUNCTION_INFO_V1(kb_endpoint_request);
+
+Datum
+kb_endpoint_request(PG_FUNCTION_ARGS)
+{
+	(void) fcinfo;
+	ereport(ERROR,
+			(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+			 errmsg("the SPARQL endpoint is unavailable in PGlite")));
+	PG_RETURN_VOID();
+}
+#endif

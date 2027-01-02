@@ -17,6 +17,8 @@ to run or keep in sync.
 - **Keep your SPARQL clients.** The optional [HTTP endpoint](docs/guide.md#the-endpoint)
   supports queries and updates with TLS and PostgreSQL roles.
 
+For embedded PostgreSQL 19 in Node.js or a browser, see the [PGlite build](wasm/README.md).
+
 ## Try it with Docker
 
 **The orders database is down. Who should you page?** The RDF graph tracks

@@ -205,12 +205,13 @@ open_quads(KbCall *call)
 			break;
 		irel = index_open(lfirst_oid(lc), AccessShareLock);
 		if (irel->rd_rel->relam != BTREE_AM_OID || !irel->rd_index->indisvalid ||
-			!irel->rd_index->indisready || RelationGetIndexExpressions(irel) != NIL)
+			!irel->rd_index->indisready)
 			usable = false;
 		ix = &st->indexes[st->nindexes];
 		ix->ncols = IndexRelationGetNumberOfKeyAttributes(irel);
 		for (k = 0; usable && k < ix->ncols; k++)
 		{
+			/* Expression keys have attnum zero and match no position. */
 			AttrNumber	attnum = irel->rd_index->indkey.values[k];
 			int			pos = -1;
 
@@ -410,7 +411,9 @@ do_quads_next(KbCall *call, void *arg)
 {
 	NextArgs   *a = (NextArgs *) arg;
 	QuadCursor *c = a->c;
+#ifndef KB_PGLITE
 	ItemPointer tid;
+#endif
 	int32		n = 0;
 
 	(void) call;
@@ -419,20 +422,30 @@ do_quads_next(KbCall *call, void *arg)
 		return;
 	while (n < a->max)
 	{
+#ifndef KB_PGLITE
 		bool		from_heap = false;
+#endif
 		Datum		values[INDEX_MAX_KEYS];
 		bool		isnull[INDEX_MAX_KEYS];
 		KbKey	   *quad = &a->out[n * 4];
 		int			k;
 
+#ifdef KB_PGLITE
+		/* PGlite exports the combined visibility check and tuple fetch. */
+		if (!index_getnext_slot(c->scan, ForwardScanDirection, c->slot))
+#else
 		tid = index_getnext_tid(c->scan, ForwardScanDirection);
 		if (tid == NULL)
+#endif
 		{
 			c->done = true;
 			break;
 		}
 		if ((n & 255) == 255)
 			CHECK_FOR_INTERRUPTS();
+#ifdef KB_PGLITE
+		ExecClearTuple(c->slot);
+#else
 		if (!VM_ALL_VISIBLE(c->scan->heapRelation, ItemPointerGetBlockNumber(tid), &c->vmbuffer))
 		{
 			if (!index_fetch_heap(c->scan, c->slot))
@@ -442,6 +455,7 @@ do_quads_next(KbCall *call, void *arg)
 				elog(ERROR, "non-MVCC snapshots are not supported by the store's scans");
 			from_heap = true;
 		}
+#endif
 		if (c->index == NULL)
 		{
 			/* kb.graphs: its key alone, as the quad's graph */
@@ -455,8 +469,10 @@ do_quads_next(KbCall *call, void *arg)
 			for (k = 0; k < 4; k++)
 				memcpy(quad[c->index->pos[k]].b, DatumGetUUIDP(values[k])->data, 16);
 		}
+#ifndef KB_PGLITE
 		if (!from_heap)
 			PredicateLockPage(c->scan->heapRelation, ItemPointerGetBlockNumber(tid), c->snapshot);
+#endif
 		n++;
 	}
 	*a->n = n;
@@ -502,6 +518,18 @@ host_cursor_close(KbCursor *cursor)
  * ---------------------------------------------------------------------
  */
 
+static Oid
+store_primary_key(Relation rel)
+{
+#ifdef KB_PGLITE
+	/* RelationGetIndexList fills the primary key fields in the relcache. */
+	list_free(RelationGetIndexList(rel));
+	return rel->rd_ispkdeferrable ? InvalidOid : rel->rd_pkindex;
+#else
+	return RelationGetPrimaryKeyIndex(rel, false);
+#endif
+}
+
 static KbStore *
 open_graphs(KbCall *call)
 {
@@ -510,7 +538,7 @@ open_graphs(KbCall *call)
 	if (st->graphs == NULL)
 	{
 		st->graphs = open_table("graphs", ACL_SELECT);
-		st->graphs_pkey = index_open(RelationGetPrimaryKeyIndex(st->graphs, false), AccessShareLock);
+		st->graphs_pkey = index_open(store_primary_key(st->graphs), AccessShareLock);
 	}
 	return st;
 }
@@ -626,7 +654,7 @@ do_terms_get(KbCall *call, void *arg)
 	if (st->terms == NULL)
 	{
 		st->terms = open_table("terms", ACL_SELECT);
-		st->terms_pkey = index_open(RelationGetPrimaryKeyIndex(st->terms, false), AccessShareLock);
+		st->terms_pkey = index_open(store_primary_key(st->terms), AccessShareLock);
 		st->termcxt = AllocSetContextCreate(call->mcxt, "pg_knowledge_base terms",
 											ALLOCSET_DEFAULT_SIZES);
 		old = MemoryContextSwitchTo(call->mcxt);

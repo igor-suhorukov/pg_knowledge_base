@@ -39,7 +39,9 @@
 #define KB_SCHEMA			"kb"
 
 /* module.c: the settings */
+#ifndef KB_PGLITE
 extern char *kb_engine_library;
+#endif
 extern bool kb_union_default_graph;
 extern bool kb_with_mappings;
 extern bool kb_r2rml_pushdown;

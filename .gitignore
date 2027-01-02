@@ -10,3 +10,5 @@ __pycache__/
 /test/regress/regression.out
 # an IDE's settings
 /.idea/
+/wasm/build/
+/wasm/node_modules/

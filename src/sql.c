@@ -44,6 +44,7 @@
 #include "utils/builtins.h"
 #include "utils/date.h"
 #include "utils/datetime.h"
+#include "utils/fmgroids.h"
 #include "utils/guc.h"
 #include "utils/hsearch.h"
 #include "utils/lsyscache.h"
@@ -121,6 +122,52 @@ drop_plans(void)
 	plan_cache = NULL;
 }
 
+/* The PGlite SPI exports accept a ParamListInfo for prepared cursors. */
+static Portal
+open_cursor(SPIPlanPtr plan, int nparams, Datum *values)
+{
+#ifdef KB_PGLITE
+	ParamListInfo params = makeParamList(nparams);
+	Portal		portal;
+	int			i;
+
+	for (i = 0; i < nparams; i++)
+	{
+		params->params[i].value = values[i];
+		params->params[i].isnull = false;
+		params->params[i].ptype = TEXTOID;
+		params->params[i].pflags = PARAM_FLAG_CONST;
+	}
+	portal = SPI_cursor_open_with_paramlist(NULL, plan, params, true);
+	pfree(params);
+	return portal;
+#else
+	(void) nparams;
+	return SPI_cursor_open(NULL, plan, values, NULL, true);
+#endif
+}
+
+static bool
+cursor_plan(SPIPlanPtr plan, int32 options)
+{
+#ifdef KB_PGLITE
+	/* SPI_prepare and SPI_plan_get_plan_sources are exported by PGlite.
+	 * Set the option before PostgreSQL creates the first cached plan. */
+	List	   *sources = SPI_plan_get_plan_sources(plan);
+	CachedPlanSource *source;
+
+	if (list_length(sources) != 1)
+		return false;
+	source = linitial(sources);
+	if (options & KB_SQL_GENERIC_PLAN)
+		source->cursor_options |= CURSOR_OPT_GENERIC_PLAN;
+	return source->resultDesc != NULL;
+#else
+	(void) options;
+	return SPI_is_cursor_plan(plan);
+#endif
+}
+
 /*
  * A plan of a SELECT with text parameters, cached; inside SPI_connect().
  * KB_SQL_GENERIC_PLAN in options: the generic plan, never one of the
@@ -154,15 +201,19 @@ cached_plan(const char *sql, int nparams, int32 options)
 	types = palloc(sizeof(Oid) * Max(nparams, 1));
 	for (i = 0; i < nparams; i++)
 		types[i] = TEXTOID;
+#ifdef KB_PGLITE
+	plan = SPI_prepare(sql, nparams, types);
+#else
 	plan = SPI_prepare_cursor(sql, nparams, types,
 							  (options & KB_SQL_GENERIC_PLAN) ? CURSOR_OPT_GENERIC_PLAN : 0);
+#endif
 	if (plan == NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
 				 errmsg("a logical table's SQL does not prepare: %s",
 						SPI_result_code_string(SPI_result)),
 				 errdetail("SQL: %s", sql)));
-	if (!SPI_is_cursor_plan(plan))
+	if (!cursor_plan(plan, options))
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
 				 errmsg("a logical table's SQL must be a single query that returns rows"),
@@ -306,11 +357,28 @@ lexical(Datum value, Oid type, FmgrInfo *out)
 			}
 		case INTERVALOID:
 			{
+#ifdef KB_PGLITE
+				int			saved = IntervalStyle;
+				char	   *result;
+
+				PG_TRY();
+				{
+					IntervalStyle = INTSTYLE_ISO_8601;
+					result = OidOutputFunctionCall(F_INTERVAL_OUT, value);
+				}
+				PG_FINALLY();
+				{
+					IntervalStyle = saved;
+				}
+				PG_END_TRY();
+				return result;
+#else
 				struct pg_itm itm;
 
 				interval2itm(*DatumGetIntervalP(value), &itm);
 				EncodeInterval(&itm, INTSTYLE_ISO_8601, buf);
 				return pstrdup(buf);
+#endif
 			}
 		case BYTEAOID:
 			{
@@ -469,7 +537,6 @@ do_sql_open(KbCall *call, void *arg)
 	SqlOpenArgs *a = (SqlOpenArgs *) arg;
 	SPIPlanPtr	plan;
 	Datum	   *values;
-	char	   *nulls;
 	SqlCursor  *c;
 	TupleDesc	desc;
 	MemoryContext old;
@@ -486,12 +553,10 @@ do_sql_open(KbCall *call, void *arg)
 	/* the portal copies the parameters */
 	old = MemoryContextSwitchTo(c->cxt);
 	values = palloc(sizeof(Datum) * Max(a->nparams, 1));
-	nulls = palloc(Max(a->nparams, 1));
 	for (i = 0; i < a->nparams; i++)
 	{
 		values[i] = PointerGetDatum(cstring_to_text_with_len(a->params[i].ptr ? a->params[i].ptr : "",
 															 (int) a->params[i].len));
-		nulls[i] = ' ';
 	}
 	MemoryContextSwitchTo(old);
 	/* read only: the caller's snapshot, and no writes from a mapping */
@@ -502,11 +567,11 @@ do_sql_open(KbCall *call, void *arg)
 
 		(void) set_config_option("enable_nestloop", "off", PGC_USERSET, PGC_S_SESSION,
 								 GUC_ACTION_SAVE, true, 0, false);
-		c->portal = SPI_cursor_open(NULL, plan, values, nulls, true);
+		c->portal = open_cursor(plan, a->nparams, values);
 		AtEOXact_GUC(true, nest);
 	}
 	else
-		c->portal = SPI_cursor_open(NULL, plan, values, nulls, true);
+		c->portal = open_cursor(plan, a->nparams, values);
 	desc = c->portal->tupDesc;
 	old = MemoryContextSwitchTo(c->cxt);
 	c->ncolumns = desc->natts;
@@ -645,7 +710,6 @@ do_sql_estimate(KbCall *call, void *arg)
 	SqlEstimateArgs *a = (SqlEstimateArgs *) arg;
 	SPIPlanPtr	plan;
 	Datum	   *values;
-	char	   *nulls;
 	Portal		portal;
 	int			i;
 
@@ -655,14 +719,12 @@ do_sql_estimate(KbCall *call, void *arg)
 	plan = cached_plan(a->sql, a->nparams, 0);
 	/* in SPI's memory, which SPI_finish() frees: the portal copies them */
 	values = palloc(sizeof(Datum) * Max(a->nparams, 1));
-	nulls = palloc(Max(a->nparams, 1));
 	for (i = 0; i < a->nparams; i++)
 	{
 		values[i] = PointerGetDatum(cstring_to_text_with_len(a->params[i].ptr ? a->params[i].ptr : "",
 															 (int) a->params[i].len));
-		nulls[i] = ' ';
 	}
-	portal = SPI_cursor_open(NULL, plan, values, nulls, true);
+	portal = open_cursor(plan, a->nparams, values);
 	*a->rows = 0;
 	if (list_length(portal->stmts) == 1)
 	{

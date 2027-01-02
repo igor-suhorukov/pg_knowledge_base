@@ -14,26 +14,38 @@
  */
 #include "postgres.h"
 
+#ifndef KB_PGLITE
 #include <dlfcn.h>
+#endif
 
 #include "miscadmin.h"
 #include "utils/elog.h"
 
 #include "pg_knowledge_base.h"
 
+#ifdef KB_PGLITE
+extern const KbApi *kb_engine_api(uint32_t abi_version);
+#endif
+
 static const KbApi *api = NULL;
 
 const KbApi *
 kb_api(void)
 {
+#ifdef KB_PGLITE
+	const char *path = "built-in kb_engine";
+	kb_engine_api_fn entry = kb_engine_api;
+#else
 	char		path[MAXPGPATH];
 	void	   *handle;
 	kb_engine_api_fn entry;
+#endif
 	const KbApi *table;
 
 	if (api != NULL)
 		return api;
 
+#ifndef KB_PGLITE
 	if (!IsUnderPostmaster && IsPostmasterEnvironment)
 		elog(ERROR, "the knowledge base engine library is never loaded in the postmaster");
 
@@ -56,6 +68,7 @@ kb_api(void)
 				(errcode(ERRCODE_UNDEFINED_FUNCTION),
 				 errmsg("the knowledge base engine library \"%s\" has no symbol kb_engine_api",
 						path)));
+#endif
 
 	table = entry(KB_ABI_VERSION);
 	if (table == NULL || table->abi_version != KB_ABI_VERSION || table->size < sizeof(KbApi))

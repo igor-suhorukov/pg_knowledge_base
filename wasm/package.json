@@ -1,0 +1,13 @@
+{
+  "name": "pglite-pg-knowledge-base",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "exports": "./index.js",
+  "scripts": {
+    "test": "node smoke.js"
+  },
+  "peerDependencies": {
+    "@electric-sql/pglite": "0.6.x"
+  }
+}
