@@ -17,6 +17,8 @@ jobs:
     if: ${{ !github.event.release.prerelease }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
     steps:
       - name: Require a version tag
         run: |
@@ -84,6 +86,7 @@ jobs:
           npm test
 
       - uses: actions/upload-artifact@v4
+        id: bundle
         with:
           name: pg_knowledge_base-wasm
           path: |
@@ -91,3 +94,19 @@ jobs:
             wasm/build/pg_knowledge_base.tar.gz
           if-no-files-found: error
           compression-level: 0
+
+  publish:
+    needs: wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Attach the tested WASM bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.wasm.outputs.artifact-id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > pg_knowledge_base-wasm.zip
+          gh release upload "$GITHUB_REF_NAME" pg_knowledge_base-wasm.zip --repo "$GITHUB_REPOSITORY"

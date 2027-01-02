@@ -15,8 +15,9 @@ query errors still return through the extension's error API.
 
 The [PGlite WASM workflow](../.github/workflows/wasm.yml) runs when you publish
 a stable GitHub release tagged `vMAJOR.MINOR.PATCH`, such as `v0.4.0`.
-After the Node.js smoke test passes,
-download `pg_knowledge_base-wasm` from the run's **Artifacts** section.
+After the Node.js smoke test passes, the workflow attaches
+`pg_knowledge_base-wasm.zip` to the release under **Assets**.
+The same ZIP is available in the workflow run's **Artifacts** section.
 Extract the ZIP into `wasm/` to use the example below. Keep the inner
 `build/pg_knowledge_base.tar.gz` compressed for PGlite.
 
